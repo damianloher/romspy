@@ -583,16 +583,13 @@ def add_Alk_DIC(clm_file: str, **kwargs):
     print("   interpolate Alk and DIC to ROMS grid")
     fout = f"{outdir}/{roms_setup}_clm_Alk_DIC.nc"
     from romspy.interpolation.vertical import vert_interpolate
-    from romspy.interpolation.vertical import gen_vert_bil, interp_bil
-    from romspy.interpolation.vertical.load_c_libs import bil_weight_extra_len
     import cdo
     cdo = cdo.Cdo()
     cdo_options = '-P 8'
     shifts = False
     weight_dir = os.path.join(outdir, "weights")
     vertical_variables = ['Alk','DIC']
-    outfile = vert_interpolate(cdo, gen_vert_bil, interp_bil, bil_weight_extra_len, f_tmp_roms1,
-            fout, weight_dir, vertical_variables,
+    outfile = vert_interpolate(cdo, f_tmp_roms1, fout, weight_dir, vertical_variables,
             zlev_rho, {}, cdo_options, True)
     # Merge Alk and DIC into clm file:
     print("   merge Alk and DIC to ROMS clim file")

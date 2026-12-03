@@ -57,7 +57,7 @@ def gen_vert_weight(weight_dir: str, file: str, variables: list, z_levels: np.nd
     :return: name of weight file
     """
     if verbose:
-        print("Making weight")
+        print("   computing weights")
     with netCDF4.Dataset(file, mode='r') as my_file:
         # Get Z to interpolate to and its length
         z_levels = np.require(z_levels, requirements=["C", "O", "A"], dtype=np.float32)
