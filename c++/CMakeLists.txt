@@ -9,7 +9,7 @@ set(CMAKE_CXX_COMPILER "/usr/bin/g++-15")
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED True)
 
-project(roms_forcing_utils CXX)
+project(romspy_utils CXX)
 
 # Search for the Development.Module component required by nanobind. The name of
 # this module changed across CMake versions, hence the additional conditional check.
@@ -35,11 +35,20 @@ execute_process(
 find_package(nanobind CONFIG REQUIRED)
 
 # Define source code files of extension:
-nanobind_add_module(roms_forcing_utils 
+nanobind_add_module(romspy_utils 
+   src/roms_clim_utils.h
+   src/roms_clim_utils.cpp
    src/roms_forcing_utils.h
-   src/roms_forcing_utils.cpp 
+   src/roms_forcing_utils.cpp
+   src/roms_interp_utils.h
+   src/roms_interp_utils.cpp
    src/river_forcing.cpp
+   src/river_forcing_NP.cpp
    src/seaice.cpp
+   src/Lee_Alk.cpp
+   src/sw_dens.cpp
+   src/calc_dic.h
+   src/calc_dic.cpp
    src/nanobind.cpp)
 
 # The following paths are from module netcdf/4.7.4:
@@ -47,11 +56,11 @@ set(NETCDF_ROOT /usr/local/netcdf-4.7.4-4.5.3-4.3.1-gnu-7.5.0)
 #set(NETCDF_ROOT /usr/local/netcdf-4.7.3-4.5.2-4.3.1-gnu-7.5.0)
 set(NETCDF_INC_PATH ${NETCDF_ROOT}/include)
 set(NETCDF_LIB_PATH ${NETCDF_ROOT}/lib64)
-target_include_directories(roms_forcing_utils PRIVATE ${NETCDF_INC_PATH})
-target_include_directories(roms_forcing_utils PRIVATE nanoflann/include)
-target_link_directories(roms_forcing_utils PRIVATE ${NETCDF_LIB_PATH})
-target_link_libraries(roms_forcing_utils PRIVATE netcdf_c++4 netcdf)
+target_include_directories(romspy_utils PRIVATE ${NETCDF_INC_PATH})
+target_include_directories(romspy_utils PRIVATE nanoflann/include)
+target_link_directories(romspy_utils PRIVATE ${NETCDF_LIB_PATH})
+target_link_libraries(romspy_utils PRIVATE netcdf_c++4 netcdf)
 
 if(OpenMP_CXX_FOUND)
-    target_link_libraries(roms_forcing_utils PRIVATE OpenMP::OpenMP_CXX)
+    target_link_libraries(romspy_utils PRIVATE OpenMP::OpenMP_CXX)
 endif()

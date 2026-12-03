@@ -19,6 +19,13 @@ public:
         std::string river_input_file, int days_per_year);
     void make_seaice_correction(std::vector<std::string> frc_files, int year, std::string seaice_file,
         std::string snowice_file, int time_res_h, bool verbose);
+    void add_DIC(std::string clm_file);
+    void save_river_NPinput(std::string out_file, std::string tfreq,
+        boost::multi_array<float,3> &N_data, boost::multi_array<float,3> &P_data,
+        std::string N_csv_file, std::string P_csv_file, std::string river_swflux_file);
+    std::string make_river_NPinput(std::string river_NPinput_file, 
+        std::string outdir, std::string spreading,
+        std::string N_csv_file, std::string P_csv_file, std::string river_swflux_file);
 private:
     std::string ROMS_setup;
     std::string ROMS_gridfile;

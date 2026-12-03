@@ -146,7 +146,7 @@ std::string ROMS_forcing::make_river_freshwater(std::string river_input_file,
     // Convert r_tag to lowercase:
     transform(r_tag.begin(), r_tag.end(), r_tag.begin(), ::tolower);
     std::println("r_tag = {}", r_tag);
-    std::string output_file = std::format("{}/{}_{}h_river_frc_366d.nc", output_dir, r_tag, time_res);
+    std::string output_file = std::format("{}/{}_{}h_river_frc_366d.nc", outdir, r_tag, time_res);
     std::println("output file = {}", output_file);
     const fs::path p_out_file{output_file};
     if (fs::exists(p_out_file)) {
@@ -173,8 +173,10 @@ std::string ROMS_forcing::make_river_freshwater(std::string river_input_file,
     for (auto it = ncdims.begin(); it != ncdims.end(); ++it) {
         dim_size[it->second.getName()] = it->second.getSize();
     }
-    size_t nriv = dim_size["station"];
-    size_t nt_clim = dim_size["time_clim"];
+    size_t nriv = nc_Dai.getDim("station").getSize();
+    size_t nt_clim = nc_Dai.getDim("time_clim").getSize();
+    if (nt_clim != 12) throw std::runtime_error(
+        std::format("size of dim 'time_clim' must be 12 instead of {}",nt_clim));
     std::println("   total number of rivers = {}", nriv);
     std::cout << std::flush;
     float *Lon_dat = new float[nriv];
@@ -192,12 +194,8 @@ std::string ROMS_forcing::make_river_freshwater(std::string river_input_file,
     for (size_t i=0; i<nriv; ++i) {
         if (Lon_dat[i] < 0.0) Lon_dat[i] += 360.0;
     }
-    // Convert Lon_dat and Lat_dat to radians:
+    // Factor for converting degrees to radians:
     constexpr double deg2rad = std::numbers::pi/180.0;
-    for (int i=0; i<nriv; ++i) {
-        Lon_dat[i] *= deg2rad;
-        Lat_dat[i] *= deg2rad;
-    }
     // Load variables related to the ROMS grid:
     nc_grd.open(ROMS_gridfile, NcFile::read);
     // Store sizes of all dimensions in map "dim_size":
@@ -229,11 +227,6 @@ std::string ROMS_forcing::make_river_freshwater(std::string river_input_file,
     // Make sure lon_rho is in [0,360]:
     for (size_t i=0; i<nxy; ++i) {
         if (lon_rho[i] < 0.0) lon_rho[i] += 360.0;
-    }
-    // Convert lon_rho and lat_rho to radians:
-    for (int i=0; i<nxy; ++i) {
-        lon_rho[i] *= deg2rad;
-        lat_rho[i] *= deg2rad;
     }
 
     // Construct polygon representing the boundary of the
@@ -311,7 +304,7 @@ std::string ROMS_forcing::make_river_freshwater(std::string river_input_file,
                     // Central America
                     riv_in = false;
                 } else if (Lon_dat[r]>300 && Lon_dat[r]<310 && Lat_dat[r]>-32 && Lat_dat[r]<-28) {
-                    // Central America
+                    // South Atlantic
                     riv_in = false;
                 }
             } else {
@@ -342,11 +335,12 @@ std::string ROMS_forcing::make_river_freshwater(std::string river_input_file,
     array_3d flow_clim(boost::extents[nt_clim][ny][nx]);
     // Initialize flow_clim to 0:
     std::fill(flow_clim.data(), flow_clim.data()+flow_clim.num_elements(), 0.0);
-    // Go through rivers lying within the ROMDS domain and find closest grid point:
+    // Go through rivers lying within the ROMS domain and find closest grid point:
     if (verbose) std::println("   find grid cells nearest to river mouths on ROMS grid");
     std::cout << std::flush;
     float score, score_min;
     int i_min, j_min;
+    double dlon, dlat;
     for (auto r : river_in) {
         i_min = -1;
         j_min = -1;
@@ -355,8 +349,16 @@ std::string ROMS_forcing::make_river_freshwater(std::string river_input_file,
             for (int i=0; i<nx; ++i) {
                 if (mask_rho[j*nx+i] == 1) {
                     // Ocean:
-                    score = (Lon_dat[r]-lon_rho[j*nx+i])*(Lon_dat[r]-lon_rho[j*nx+i]) +
-                            (Lat_dat[r]-lat_rho[j*nx+i])*(Lat_dat[r]-lat_rho[j*nx+i]);
+                    dlat = deg2rad*(Lat_dat[r]-lat_rho[j*nx+i]);
+                    dlon = deg2rad*(Lon_dat[r]-lon_rho[j*nx+i]);
+                    score = std::asin(
+                        std::sqrt(
+                            std::sin(0.5*dlat)*std::sin(0.5*dlat) +
+                            std::cos(deg2rad*Lat_dat[r])*std::cos(deg2rad*lat_rho[j*nx+i]) *
+                            std::sin(0.5*dlon)*std::sin(0.5*dlon)
+                        ));
+                    // score = (Lon_dat[r]-lon_rho[j*nx+i])*(Lon_dat[r]-lon_rho[j*nx+i]) +
+                    //         (Lat_dat[r]-lat_rho[j*nx+i])*(Lat_dat[r]-lat_rho[j*nx+i]);
                     if (score < score_min) {
                         // Store new minimum along with its index:
                         score_min = score;
@@ -394,9 +396,9 @@ std::string ROMS_forcing::make_river_freshwater(std::string river_input_file,
     int count = 0;
     int countextrab = 0;
     float NaNf = nanf("mynan");
-    double dlon, dlat, dist_total;
-    float dist_max = -1e8;
-    float dist_new;
+    double dist_total;
+    double dist_max = 1e-10;
+    double dist_new;
     // Mean earth radius IUGG:
     double er = 6371.009;
     // Inititalize flow_spread:
@@ -428,16 +430,16 @@ std::string ROMS_forcing::make_river_freshwater(std::string river_input_file,
                     dist_weighted = new float[(iend-istart+1)*(jend-jstart+1)];
                     for (int k=0; k<(iend-istart+1)*(jend-jstart+1); ++k) dist[k] = NaNf;
                     // Compute distances from cell (j,i):
-                    dist_max = -1e8;
+                    dist_max = 1e-10;
                     for (int jbox=jstart; jbox<=jend; ++jbox)
                         for (int ibox=istart; ibox<=iend; ++ibox)
                             if (mask_rho[jbox*nx+ibox]==1) {
-                                dlat = lat_rho[jbox*nx+ibox] - lat_rho[j*nx+i];
-                                dlon = lon_rho[jbox*nx+ibox] - lon_rho[j*nx+i];
+                                dlat = deg2rad*(lat_rho[jbox*nx+ibox]-lat_rho[j*nx+i]);
+                                dlon = deg2rad*(lon_rho[jbox*nx+ibox]-lon_rho[j*nx+i]);
                                 dist_new = er*2*std::asin(
                                     std::sqrt(
                                         std::sin(0.5*dlat)*std::sin(0.5*dlat) +
-                                        std::cos(lat_rho[jbox*nx+ibox])*std::cos(lat_rho[j*nx+i]) *
+                                        std::cos(deg2rad*lat_rho[jbox*nx+ibox])*std::cos(deg2rad*lat_rho[j*nx+i]) *
                                         std::sin(0.5*dlon)*std::sin(0.5*dlon)
                                     ));
                                 dist[(jbox-jstart)*(iend-istart+1)+ibox-istart] = dist_new;
@@ -466,6 +468,9 @@ std::string ROMS_forcing::make_river_freshwater(std::string river_input_file,
                             idx = (jbox-jstart)*(iend-istart+1)+ibox-istart;
                             if (!std::isnan(dist_weighted[idx])) dist_total += dist_weighted[idx];
                         }
+                    if (dist_total == 0.0) {
+                        throw std::runtime_error("dist_total is zero: no normalization of weights possible");
+                    }
                     for (int jbox=jstart; jbox<=jend; ++jbox)
                         for (int ibox=istart; ibox<=iend; ++ibox) {
                             idx = (jbox-jstart)*(iend-istart+1)+ibox-istart;
@@ -478,7 +483,8 @@ std::string ROMS_forcing::make_river_freshwater(std::string river_input_file,
                                 idx = (jbox-jstart)*(iend-istart+1)+ibox-istart;
                                 flow_spread[m][jbox][ibox] += flow_clim[m][j][i]*dist_weighted[idx];
                             }
-                    delete[] dist, dist_weighted;
+                    delete[] dist;
+                    delete[] dist_weighted;
                 }
             }
         }
@@ -490,7 +496,7 @@ std::string ROMS_forcing::make_river_freshwater(std::string river_input_file,
             for (index i=0; i<nx; ++i)
                 flow_spread[m][j][i] = -flow_spread[m][j][i]/area[j*nx+i]*86400*100;
     // Save monthly data to Netcdf file:
-    std::string out_file_monthly = std::format("{}/{}_monthly_river_frc_366d.nc", output_dir, r_tag);
+    std::string out_file_monthly = std::format("{}/{}_monthly_river_frc_366d.nc", outdir, r_tag);
     std::println("save monthly data to file: {}", out_file_monthly);
     // We create the data for a leap year:
     int days_per_year = 366;
@@ -509,10 +515,10 @@ std::string ROMS_forcing::make_river_freshwater(std::string river_input_file,
     // Backup copy of dates (needed later since dazes_mon will be emptied):
     std::vector<float> dates_mon_bak = dates_mon;
     float time_res_days = time_res / 24.0;
-    for (float d=time_res_days/2; d<=days_per_year; d+=time_res_days) dates_target.push_back(d);
+    //for (float d=time_res_days/2; d<=days_per_year; d+=time_res_days) dates_target.push_back(d);
+    for (int k=0; k<nt_out; ++k) dates_target.push_back((k+0.5)*(time_res/24.0));
     std::vector<float> tmp_val, tmp;
     makima<std::vector<float>> interp({1.0f,2.0f,3.0f,4.0f}, {1.0f,2.0f,3.0f,4.0f});
-    nt_out = dates_target.size();
     for (int j=0; j<ny; ++j)
         for (int i=0; i<nx; ++i) {
             tmp_val.clear();
@@ -539,8 +545,15 @@ std::string ROMS_forcing::make_river_freshwater(std::string river_input_file,
     }
 
     // Free pointers:
-    delete[] Lat_dat, Lon_dat;
-    delete[] flow, lon_rho, lat_rho, mask_rho, pm, pn, area;
+    delete[] Lat_dat;
+    delete[] Lon_dat;
+    delete[] flow;
+    delete[] lon_rho;
+    delete[] lat_rho;
+    delete[] mask_rho;
+    delete[] pm;
+    delete[] pn;
+    delete[] area;
 
     std::println("------- END of ROMS_forcing::make_river_freshwater -------\n");
     std::cout.flush();

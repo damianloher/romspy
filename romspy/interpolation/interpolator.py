@@ -1,8 +1,8 @@
 from .shift_grid import adjust_vectors
 from .horizontal import calculate_weights, cdo_interpolate
 from .vertical import vert_interpolate
-from romspy.interpolation.vertical.load_c_libs import bil_weight_extra_len
-from romspy.interpolation.vertical import gen_vert_bil, interp_bil
+#from romspy.interpolation.vertical.load_c_libs import bil_weight_extra_len
+#from romspy.interpolation.vertical import gen_vert_bil, interp_bil
 import os
 import sys
 import subprocess
@@ -22,7 +22,7 @@ class Interpolator:
     """
 
     def __init__(self, cdo, target_dir: str, sources: list, target_grid: str, scrip_grid: str, z_levels: tuple,
-                 shift_pairs, options: str, in_file: str = '', keep_weights: bool = False,
+                 shift_pairs, options: str, vars_in_file: dict, in_file: str = '', keep_weights: bool = False,
                  keep_z_clim: bool = False, use_ROMS_grdfile=False, timavg: int = 0, fillmiss=False,
                  lsm_file: str = "", lsm_var: str = "", lsm_limit: float = 0.0, verbose: int = 1):
         """
@@ -54,6 +54,7 @@ class Interpolator:
         self.lsm_var = lsm_var
         self.lsm_limit = lsm_limit
         self.outdir = target_dir
+        self.vars_in_file = vars_in_file
         #self.calculate_horizontal_weights()
 
     def __enter__(self):
@@ -77,9 +78,30 @@ class Interpolator:
             print("Vector pairs saved: " + str(self.shift_pairs.shifts))
         sys.stdout.flush()
         shift_variables = self.shift_pairs.get_shifts(variables)
-        shifts = len(shift_variables) > 0
+        shifts = len(shift_variables) > 1
         #vertical_variables = [x['out'] for x in variables if x.get("vertical") is not None]
-        vertical_variables = [x['out'] for x in variables if x.get("vertical")]
+        # gvertical is a flag indicating whether the variables in the current group
+        # have globally been declared to have a depth dimension. Note that if no 'vertical'
+        # attribute exists for the whole group, then we need to check if the individual
+        # variables contain 'vertical' attributes.
+        gvertical = group.get('vertical',False)
+        vertical_variables = []
+        if gvertical:
+            # We can assume that all input variables have a depth dimension (no need to
+            # check 'vertical' attributes for the individual variables):
+            for x in variables:
+                if isinstance(x['in'], list):
+                    vertical_variables += x['in']
+                else:
+                    vertical_variables.append(x['in'])
+        else:
+            for x in variables:
+                # Check if this variable's input variables have a depth dim:
+                if x.get('vertical',False):
+                    if isinstance(x['in'], list):
+                        vertical_variables += x['in']
+                    else:
+                        vertical_variables.append(x['in'])
         vertical = len(vertical_variables) > 0
         if shifts:
             shift_vert_u = self.shift_pairs.get_us(vertical_variables)
@@ -95,18 +117,24 @@ class Interpolator:
                     print(shift_vert_u)
                     print(shift_vert_v)
 
+        # Get name and length of time dimension:
+        import netCDF4
+        nc = netCDF4.Dataset(file,'r')
+        if 'time' in nc.dimensions:
+            tdim = "time"
+            nt = len(nc.dimensions['time'])
+        elif 'Time' in nc.dimensions:
+            tdim = "Time"
+            nt = len(nc.dimensions['Time'])
+        elif 'T' in nc.dimensions:
+            tdim = "T"
+            nt = len(nc.dimensions['T'])
+        else:
+            msg = 'no time dimension found in: ' + file
+            raise ValueError(msg)
+        nc.close()
         # Do time averaging, if necessary:
         if self.timavg > 1:
-            import netCDF4
-            nc = netCDF4.Dataset(file,'r')
-            if 'time' in nc.dimensions:
-                nt = len(nc.dimensions['time'])
-            elif 'T' in nc.dimensions:
-                nt = len(nc.dimensions['T'])
-            else:
-                msg = 'no time dimension found in: ' + file
-                raise ValueError(msg)
-            nc.close()
             if nt%self.timavg != 0:
                 msg = f'found {nt} time records in: {file}'
                 msg += f'averaging over {self.timavg} time records not possible ({self.timavg} does not divide {nt})'
@@ -145,9 +173,26 @@ class Interpolator:
         print("weight file used: "+group['weight'])
         sys.stdout.flush()
         outfile = cdo_interpolate(self.cdo, file, group['weight'], grdfile, variables, all_files, self.options,
-                                  self.outdir, outfile_name if not (shifts or vertical) else (
+                                  self.vars_in_file, self.outdir, outfile_name if not (shifts or vertical) else (
                                       z_clim_name if not shifts and self.keep_z_clim else None),
                                   self.lsm_file, self.lsm_var, self.lsm_limit, self.verbose)
+        if len(outfile) == 0:
+            # Nothing was done by cdo_interpolate, so we return:
+            return ''
+        
+        # Make sure time axis is called "time":
+        if tdim != "time":
+            nc = netCDF4.Dataset(outfile,'r')
+            action_needed = (tdim in nc.dimensions and not "time" in nc.dimensions)
+            nc.close()
+            if action_needed:
+                print(f"   rename time dim: {tdim} --> time")
+                outfile2 = f"{outfile}_2"
+                cmd = [Global_settings.ncrename,"-d",f"{tdim},time",outfile,outfile2]
+                subprocess.run(cmd, check=True)
+                cmd =["/usr/bin/mv",outfile2,outfile]
+                subprocess.run(cmd, check=True)
+
         if self.fillmiss:
             # Fill in missing values:
             #outfile = self.cdo.fillmiss2(input=outfile, options=self.options)
@@ -155,24 +200,23 @@ class Interpolator:
             cmd = f"{Global_settings.cdo} {self.options} -fillmiss2 {outfile} {outfile2}"
             print(cmd)
             sys.stdout.flush()
-            #os.system(cmd)
             subprocess.run(cmd, shell=True, check=True)
             outfile = outfile2
 
-        # Turn and shift variables in shifts
-        if shifts:
-            if self.verbose > 0:
-                print("Shifting and rotating variables: " + str(shift_variables))
-            shift_variables_in = []
-            for lpair in shift_variables:
-                lpair_in = []
-                for vdict in variables:
-                    if vdict["out"] == lpair[0] or vdict["out"] == lpair[1]:
-                        lpair_in.append(vdict["in"])
-                shift_variables_in.append(lpair_in)
-            outfile = adjust_vectors(self.cdo, outfile, self.target_grid, shift_variables_in, self.options,
-                                     self.verbose,
-                                     outfile_name if not vertical else (z_clim_name if self.keep_z_clim else None))
+        # Turn and shift variables in shifts: NOT NEEDED since it is now done by an adjustment
+        # if shifts:
+        #     if self.verbose > 0:
+        #         print("Shifting and rotating variables: " + str(shift_variables))
+        #     shift_variables_in = []
+        #     for lpair in shift_variables:
+        #         lpair_in = []
+        #         for vdict in variables:
+        #             if vdict["out"] == lpair[0] or vdict["out"] == lpair[1]:
+        #                 lpair_in.append(vdict["in"])
+        #         shift_variables_in.append(lpair_in)
+        #     outfile = adjust_vectors(self.cdo, outfile, self.target_grid, shift_variables_in, self.options,
+        #                              self.verbose,
+        #                              outfile_name if not vertical else (z_clim_name if self.keep_z_clim else None))
 
         # Interpolate the file vertically
         if vertical:
@@ -180,18 +224,19 @@ class Interpolator:
                 print("Interpolating vertically: " + str(vertical_variables))
                 sys.stdout.flush()
             if len(vertical_variables) > 0:
-                outfile = vert_interpolate(self.cdo, gen_vert_bil, interp_bil, bil_weight_extra_len, outfile,
+                outfile = vert_interpolate(self.cdo, outfile,
                                            (outfile_name if not shifts else None), self.weight_dir, vertical_variables,
                                            self.z_levels[0], group, self.options, self.verbose)
             if shifts:
                 # noinspection PyTypeChecker
-                outfile = vert_interpolate(self.cdo, gen_vert_bil, interp_bil, bil_weight_extra_len, outfile,
+                outfile = vert_interpolate(self.cdo, outfile,
                                            None, self.weight_dir, shift_vert_u, self.z_levels[1],
                                            group, self.options, self.verbose)
-                outfile = vert_interpolate(self.cdo, gen_vert_bil, interp_bil, bil_weight_extra_len, outfile,
+                outfile = vert_interpolate(self.cdo, outfile,
                                            outfile_name, self.weight_dir, shift_vert_v, self.z_levels[2],
                                            group, self.options, self.verbose)
         self.cdo.cleanTempDir()
+        #print(f"interpolator.interpolate: return outfile = {outfile}")
         return outfile
 
     def add_shift_pair(self, u: str, v: str):
@@ -215,14 +260,22 @@ class Interpolator:
         print("calculate_horizontal_weights: check weight file")
         if "files" in group:
             lfile = group["files"][0]
-        else:
+        elif isinstance(group["variables"][0]["files"], list):
             lfile = group["variables"][0]["files"][0]
+        else:
+            yr = list(group["variables"][0]["files"].keys())[0]
+            m = list(group["variables"][0]["files"][yr].keys())[0]
+            lfile = group["variables"][0]["files"][yr][m][0]
         #print(f"   lfile = {lfile}")
         nc_grd = netCDF4.Dataset(grdfile,'r')
         ndx = len(nc_grd.dimensions["xi_rho"])
         ndy = len(nc_grd.dimensions["eta_rho"])
         nc = netCDF4.Dataset(lfile,'r')
         lvar = variables[0]['in']
+        # lvar might be a list, in which case we select the first variable (assuming
+        # that all the variables in the list are on the same grid):
+        if isinstance(lvar,list):
+            lvar = variables[0]['in'][0]
         mtd_name = group['interpolation_method']
         weight_name = os.path.join(self.weight_dir, mtd_name + '_weight_g' + str(group_index) + ".nc")
         print(f"   weight_name = {weight_name}")
@@ -241,18 +294,18 @@ class Interpolator:
                     # Remove weight file, since it was created for a different source grid:
                     print("   remove weight file since it is incompatible with the current source grid:")
                     print(f"      {weight_name}")
+                    subprocess.run(["/usr/bin/rm","-f",weight_name], check=True)
+                elif nd != ndx*ndy:
+                    # Remove weight file, since it was created for a different dest grid:
+                    print("   remove weight file since it is incompatible with the current dest grid:")
+                    print(f"      {weight_name}")
+                    subprocess.run(["/usr/bin/rm","-f",weight_name], check=True)
                 else:
-                    if nd != ndx*ndy:
-                        # Remove weight file, since it was created for a different dest grid:
-                        print("   remove weight file since it is incompatible with the current dest grid:")
-                        os.system(f"rm {weight_name}")
-                        print(f"      {weight_name}")
-                    else:
-                        print("   keep weight file since it is compatible with the current source and dest grid:")
-                        print(f"      {weight_name}")
+                    print("   keep weight file since it is compatible with the current source and dest grid:")
+                    print(f"      {weight_name}")
         else:
             print(f"   variable {lvar} not found in lfile -> remove weight file")
-            os.system(f"rm {weight_name}")
+            subprocess.run(["/usr/bin/rm","-f",weight_name], check=True)
         nc.close()
         nc_grd.close()
         calculate_weights(self.cdo, self.weight_dir, group, group_index, grdfile, self.options,

@@ -2,6 +2,7 @@ import cdo
 import netCDF4
 import os
 import numpy as np
+import glob
 from itertools import count
 import sys
 import time
@@ -11,6 +12,8 @@ from romspy.verification import test_cdo, has_vertical, verify_sources
 from .grid_routines import scrip_grid_from_nc
 from .interpolation.vertical import sigma_stretch_sc, sigma_stretch_cs, get_z_levels
 from .interpolation import Interpolator
+from romspy import Global_settings
+import subprocess
 
 """
 Author: Nicolas Munnich
@@ -48,9 +51,9 @@ class PreProcessorFrc:
             use_ROMS_grdfile - whether the ROMS grid file is to be used instead of a SCRIP format grid file - default False
         """
         print()
-        print('\033[1;32m============================\033[0m')
-        print('\033[1;32mAtmospheric physical forcing\033[0m')
-        print('\033[1;32m============================\033[0m')
+        print('\033[1;32m===================\033[0m')
+        print('\033[1;32mAtmospheric forcing\033[0m')
+        print('\033[1;32m===================\033[0m')
         print()
         sys.stdout.flush()
         # Level of verbosity:
@@ -89,9 +92,20 @@ class PreProcessorFrc:
         self.z_level_rho, self.z_level_u, self.z_level_v = get_z_levels(self.h, self.sc, self.cs, self.hc,
                                                                         self.zeta)
 
+        self.do_seaice_correction = kwargs.get("do_seaice_correction",True)
         self.seaice_file = kwargs.get("seaice_file", "")
         self.snowice_file = kwargs.get("snowice_file", "")
         self.seaice_indir = kwargs.get("seaice_indir", "")
+        # If both the seaice and the snowice file are given (and exist) then the following
+        # two arguments are not needed:
+        self.seaice_ref_file = kwargs.get("seaice_ref_file", "")
+        # When (after which year) to do the seaice correction: the seaice correction can only
+        # be done when seaice_ref_file exists. If seaice_ref_file is a file which is created
+        # during the call to the "make" method of this PreProcessorFrc instance, then the seaice
+        # correction can only be done after seaice_ref_file has been created. The following
+        # parameter may then be needed to defer the seaice correction until seaice_ref_file
+        # exists. Set to None if the ref file exists already.
+        self.seaice_corr_after_year = None
 
         # CDO options
         self.file_type, self.processes = kwargs.get('file_type', 'nc4c'), kwargs.get('processes', 8)
@@ -109,6 +123,8 @@ class PreProcessorFrc:
         self._adjustments = None
         self.ROMS_setup = ROMSsetup
         self.outdir = outdir
+        # Make sure output filder exists:
+        os.makedirs(outdir, exist_ok=True)
         self.outfile = f'{outdir}/{ROMSsetup}_frc.nc'
         self.use_ROMS_grdfile = kwargs.get('use_ROMS_grdfile', False)
         # Fill in missing values after horizontal interplolation:
@@ -119,8 +135,14 @@ class PreProcessorFrc:
         self.scrip_grid = kwargs.get('scrip_grid', scrip_grid_from_nc(target_grid,outdir))
         self.shift_pairs = ShiftPairCollection()
 
+        self.river_Ninput_csv = kwargs.get('river_Ninput_csv', '')
+        self.river_Pinput_csv = kwargs.get('river_Pinput_csv', '')
+
         # Supported data sources:
-        self.supported_dsources = ['ERA5', 'COADS05']
+        self.supported_dsources = ['ERA5', 'COADS05', 'CESM', 'pCO2']
+
+        self.vars_in_file = {}
+        self.data_source_files = {}
 
         if self.verbose > 0:
             print("Finished PreProcessorFrc setup")
@@ -167,13 +189,28 @@ class PreProcessorFrc:
         print("PreProcessorFrc --> make called")
         sys.stdout.flush()
         # dict of all variables produced
-        all_vars = {var['out'] for sublist in [x['variables'] for x in self.sources] for var in sublist}
-        # For each group of variables
+        #all_vars_out = {var['out'] for sublist in [x['variables'] for x in self.sources] for var in sublist}
+        # Dictionary giving the list of input Netcdf variables for each output variable:
+        all_vars_in = {}
+        for x in self.sources:
+            for v in x['variables']:
+                if v['out'] in all_vars_in:
+                    msg = f"multiple input variable specs found for {v['out']}"
+                    raise ValueError(msg)
+                if isinstance(v['in'], list):
+                    all_vars_in[v['out']] = v['in']
+                elif isinstance(v['in'], str):
+                    all_vars_in[v['out']] = [v['in']]
+                else:
+                    msg = f"incorrect input variable spec found for {v['out']}"
+                    raise ValueError(msg)
+        # Set of all data sources that have been used in this run of "make":
+        data_sources = set()
         for group, group_index in zip(self.sources, count()):
-            if "var_group" in group:
-                print("var group = "+group["var_group"])
-            elif "data_source" in group:
-                print("data source = "+group["data_source"])
+            # if "var_group" in group:
+            #     print("var group = "+group["var_group"])
+            # elif "data_source" in group:
+            #     print("data source = "+group["data_source"])
             #else:
             #    msg = "group found without neither 'var_group' nor 'data_source' att"
             #    raise ValueError(msg)
@@ -208,34 +245,70 @@ class PreProcessorFrc:
                     msg = 'time resolution not supported: {}\n'.format(group['time_resolution'])
                     msg += 'supported time resolutions: 1d_1h, [n]h (where n divides 24)'
                     raise ValueError(msg)
+                era_vnames = {}
+                for x in group['variables']:
+                    era_vnames[x['out']] = x['in']
                 yr1 = group['start_year']
                 yr2 = group['end_year']
-                flist = []
-                for yr in range(yr1,yr2+1):
-                    for m in range(1,13):
-                        fname = '{0}/{1}/ERA5_{1}_{2:02}.nc'.format(dfolder,yr,m)
-                        if self.verbose > 1:
-                            print('ERA5 fname = '+fname)
-                        if os.path.exists(fname):
-                            flist.append(fname)
-                        else:
-                            fname = '{0}/for_romstools/{1}/ERA5_{1}_{2:02}.nc'.format(dfolder,yr,m)
-                            if os.path.exists(fname):
-                                flist.append(fname)
+                flist = {}
+                # Check if all the necessary ERA data files are available. Also,
+                # set up self.vars_in_file, which for each ERA data file gives
+                # a list of variables we need to process.
+                all_vars_out = {var['out'] for sublist in [group['variables']] for var in sublist}
+                for var in all_vars_out:
+                    #print("var = "+var)
+                    flist[var] = {}
+                    for yr in range(yr1,yr2+1):
+                        flist[var][yr] = {}
+                        for m in range(1,13):
+                            flist[var][yr][m] = []
+                            fname_found = False
+                            if var in Global_settings.era_paths:
+                                # Variable specific file name:
+                                fname = f"{Global_settings.era_paths[var]}/{yr}/{era_vnames[var]}_1hr_era5_{yr}{m:02}.nc"
                             else:
-                                msg = 'file not found: ' + fname
+                                # Check default ERA file in UP dataset folder:
+                                fname = '{0}/{1}/ERA5_{1}_{2:02}.nc'.format(dfolder,yr,m)
+                            if os.path.exists(fname):
+                                fname_found = True
+                                if not fname in flist[var][yr][m]:
+                                    flist[var][yr][m].append(fname)
+                                nc_varname = era_vnames[var]
+                                if fname in self.vars_in_file:
+                                    if isinstance(nc_varname,str):
+                                        self.vars_in_file[fname].add(nc_varname)
+                                    else:
+                                        self.vars_in_file[fname] = self.vars_in_file[fname].union(set(nc_varname))
+                                else:
+                                    if isinstance(nc_varname,str):
+                                        self.vars_in_file[fname] = {nc_varname}
+                                    else:
+                                        self.vars_in_file[fname] = set(nc_varname)
+                                if "swflux_year" in group and yr==group["swflux_year"]:
+                                    if "sst" in self.vars_in_file[fname]:
+                                        # Add evap and total precip, since they will be needed
+                                        # for computing swflux:
+                                        self.vars_in_file[fname].add("e")
+                                        self.vars_in_file[fname].add("tp")
+                            if not fname_found:
+                                msg = f"no data file found for var={var}, year={yr}, month={m}"
                                 raise ValueError(msg)
-                if len(flist) == 0:
-                    msg = 'no ERA5 data files selected'
-                    raise ValueError(msg)
-                group['files'] = flist
-                group_files = ','.join(flist)
-                #print('interpolator.make: file list: {}'.format(group_files))
+                for var in flist:
+                    for yr in range(yr1,yr2+1):
+                        for m in range(1,13):
+                            if len(flist[var][yr][m]) == 0:
+                                msg = f'no ERA5 data files found for "{var}", {yr}, month {m}'
+                                raise ValueError(msg)
+                for x in group['variables']:
+                    x['files'] = flist[x['out']]
+                    #self.data_source_files[x['out']] = dfolder
             elif 'files' in group:
-                group_files = ','.join(group['files'])
+                for x in group['variables']:
+                    self.data_source_files[x['out']] = ','.join(group['files'])
                 timavg = 0
             else:
-                group_files = ''
+                for x in group['variables']:
+                    self.data_source_files[x['out']] = 'not specified'
                 timavg = 0
             variables = group['variables']
             # set of all variables present in out_file after interpolation
@@ -248,7 +321,8 @@ class PreProcessorFrc:
                             self.scrip_grid,
                             (self.z_level_rho, self.z_level_u, self.z_level_v) if self.has_vertical else None,
                             self.shift_pairs,
-                            self.options, '', self.keep_weights, self.keep_z_clim, self.use_ROMS_grdfile,
+                            self.options, self.vars_in_file, '', self.keep_weights, self.keep_z_clim, 
+                            self.use_ROMS_grdfile,
                             timavg, self.fillmiss_after_hor,
                             self.lsm_file, self.lsm_var, self.lsm_limit, self.verbose)
                 # For each file associated with the group of variables
@@ -262,14 +336,14 @@ class PreProcessorFrc:
                     # Continue with next iteration if output file for this year exists already:
                     if os.path.exists(frc_file_final):
                         continue
-                    # Continue with next iteration if output file for this month exists already:
-                    #print("infile = "+in_file)
+                    # Remove output file if it exists already:
                     if os.path.exists(out_file):
-                        continue
+                        os.remove(out_file)
                     # Interpolate everything necessary
-                    interp.interpolate(in_file, out_file, group, group_index, variables, group_files)
+                    interp.interpolate(in_file, out_file, group, group_index, variables, self.data_source_files)
                     # Make any adjustments to variables necessary
-                    self.make_adjustments(out_file, out_variables, group_index, group_files, all_vars)
+                    self.make_adjustments(out_file, False, out_variables, group_index, self.data_source_files,
+                                        all_vars_out)
                     # Rename time to starting with an underscore if necessary
                     if self.time_underscored:
                         self.__rename_time(out_file, group_index)
@@ -277,60 +351,208 @@ class PreProcessorFrc:
                     if has_vertical(self.sources):
                         self.add_1d_attrs(out_file)
             else:
-                # Input files are given per variable:
-                outfiles = []
-                lsources = [self.sources[group_index]]
-                for x in variables:
-                    for in_file, file_index in zip(x['files'], count(start=1)):
-                        # Set up interpolator:
-                        interp = Interpolator(self.cdo, self.outdir, lsources, self.target_grid,
-                            self.scrip_grid,
-                            (self.z_level_rho, self.z_level_u, self.z_level_v) if self.has_vertical else None,
-                            self.shift_pairs,
-                            self.options, in_file, self.keep_weights, self.keep_z_clim, self.use_ROMS_grdfile,
-                            timavg, self.fillmiss_after_hor,
-                            self.lsm_file, self.lsm_var, self.lsm_limit, self.verbose)
-                        out_file = '{}_{}_{}_{:03}.nc'.format(self.outfile[:-3],x['out'],
-                                                              group_index,file_index)
-                        outfiles.append(out_file)
-                        # Get year of in_file and check if the final output file of this year is
-                        # available already:
-                        in_file_year = in_file[-10:-6]
-                        frc_file_final = f"{self.outfile[:-3]}_{in_file_year}.nc"
-                        # Continue with next iteration if output file for this year exists already:
-                        if os.path.exists(frc_file_final):
-                            continue
-                        # Continue with next iteration if output file for this month exists already:
-                        if os.path.exists(out_file):
-                            continue
-                        #out_file = self.outfile[:-3] + '_' + x['out'] + '_' + \
-                        #    str(group_index) + '_' + '{:03}'.format(str(file_index)) + '.nc'
+                if group['data_source'] == 'COADS05' or group['data_source'] == 'CESM'\
+                        or group['data_source'] == 'pCO2':
+                    data_sources.add(group['data_source'])
+                    ls = group['data_source']
+                    out_file_month = f"{self.outdir}/{self.ROMS_setup}_gr{group_index}_{ls}.nc"
+                    out_files = []
+                    if os.path.exists(out_file_month):
+                        print("file found: "+out_file_month)
+                        out_files.append(out_file_month)
+                        continue
+                    lsources = [self.sources[group_index]]
+                    out_variables = {i["out"] for i in variables}
+                    for x in variables:
                         var_files = ','.join(x['files'])
-                        lvars = [x]
+                        if not x['out'] in self.data_source_files:
+                            self.data_source_files[x['out']] = var_files
+                        else:
+                            self.data_source_files[x['out']] += var_files
+                    # Set up interpolator:
+                    interp = Interpolator(self.cdo, self.outdir, lsources, self.target_grid,
+                        self.scrip_grid,
+                        (self.z_level_rho, self.z_level_u, self.z_level_v) if self.has_vertical else None,
+                        self.shift_pairs,
+                        self.options, self.vars_in_file, '', self.keep_weights, self.keep_z_clim,
+                        self.use_ROMS_grdfile,
+                        timavg, self.fillmiss_after_hor,verbose=self.verbose)
+                    for x in variables:
+                        for in_file, file_index in zip(x['files'], count(start=1)):
+                            out_file = f"{self.outdir}/{self.ROMS_setup}_gr{group_index}_{x['out']}_{ls}.nc"
+                            out_files.append(out_file)
+                            if os.path.exists(out_file):
+                                continue
+                            _ = interp.interpolate(in_file, out_file, group, group_index, [x], None)
+                    if not os.path.exists(out_file_month):
+                        if len(out_files) > 1:
+                            # Merge variable files:
+                            fstr = ' '.join(out_files)
+                            self.cdo.merge(input=(fstr), output=out_file_month, options=self.options)
+                        else:
+                            subprocess.run(["/usr/bin/mv",out_files[0],out_file_month], check=True)
+                elif group['data_source'] == 'ERA5':
+                    # Input files are given per variable:
+                    for yr in range(yr1,yr2+1):
+                        frc_file_year = f"{self.outdir}/{self.ROMS_setup}_frc_{yr}.nc"
+                        # Continue with next year if the output file of this year exists already:
+                        if os.path.exists(frc_file_year):
+                            # Skip this year:
+                            continue
+                        for m in range(1,13):
+                            out_file_month = f"{self.outdir}/{self.ROMS_setup}_gr{group_index}_{yr}_m{m:02}.nc"
+                            if os.path.exists(out_file_month):
+                                print("file found: " +out_file_month)
+                                print(f"   skipped year={yr}, month{m}")
+                                continue
+                            # List of files with data for different variables and current month:
+                            outfiles = []
+                            lsources = [self.sources[group_index]]
+                            # List of processed input (ERA) variables:
+                            in_vars_processed = []
+                            for x in variables:
+                                for in_file, file_index in zip(x['files'][yr][m], count(start=1)):
+                                    # Check if the input variables needed by this output variable
+                                    # already have been processed (since they might be present in
+                                    # an data file which was processed for another output variable)
+                                    if isinstance(x['in'], str):
+                                        if x['in'] in in_vars_processed:
+                                            continue
+                                    elif isinstance(x['in'], list):
+                                        all_present = True
+                                        for lvar in x['in']:
+                                            if not lvar in in_vars_processed:
+                                                all_present = False
+                                        if all_present:
+                                            continue
+                                    # Output file for current variable x['out'] on ROMS grid:
+                                    out_file_var = f'{self.outfile[:-3]}_{x['out']}_gr{group_index}_{yr}_{m:02}.nc'
+                                    # Skip output file if it exists already:
+                                    if os.path.exists(out_file_var):
+                                        print("file found: "+out_file_var)
+                                        # Update list of processed input variables:
+                                        in_vars_processed += self.vars_in_file[in_file]
+                                        #outfiles.append(out_file_var)
+                                        outfiles.append(out_file_var)
+                                        continue
+                                    # Set up interpolator:
+                                    interp = Interpolator(self.cdo, self.outdir, lsources, self.target_grid,
+                                        self.scrip_grid,
+                                        (self.z_level_rho, self.z_level_u, self.z_level_v) if self.has_vertical else None,
+                                        self.shift_pairs,
+                                        self.options, self.vars_in_file, in_file, self.keep_weights, self.keep_z_clim,
+                                        self.use_ROMS_grdfile,
+                                        timavg, self.fillmiss_after_hor,
+                                        self.lsm_file, self.lsm_var, self.lsm_limit, self.verbose)
+                                    # Get year of in_file and check if the final output file of this year is
+                                    # available already:
+                                    #in_file_year = in_file[-10:-6]
+                                    #out_file = self.outfile[:-3] + '_' + x['out'] + '_' + \
+                                    #    str(group_index) + '_' + '{:03}'.format(str(file_index)) + '.nc'
+                                    var_files = ','.join(x['files'][yr][m])
+                                    lvars = [x]
+                                    if not x['out'] in self.data_source_files:
+                                        self.data_source_files[x['out']] = os.path.dirname(x['files'][yr][m][0])
+                                    #else:
+                                    #    self.data_source_files[x['out']] += var_files
 
-                        # Interpolate everything necessary
-                        print(f"before interp.interpolate: group = {group}")
-                        sys.stdout.flush()
-                        out_file = interp.interpolate(in_file, out_file, group, group_index, lvars, var_files)
+                                    # Interpolate everything necessary
+                                    #print(f"before interp.interpolate: group = {group}")
+                                    #sys.stdout.flush()
+                                    out_file_var2 = interp.interpolate(in_file, out_file_var, group, group_index, lvars, var_files)
+                                    if len(out_file_var2) == 0:
+                                        # Interpolate did nothing since the file was already interpolated during an
+                                        # earlier iteration:
+                                        if os.path.exists(out_file_var):
+                                            outfiles.append(out_file_var)
+                                        continue
+                                    if os.path.exists(out_file_var2):
+                                        outfiles.append(out_file_var2)
+                                    # Rename time to starting with an underscore if necessary
+                                    if self.time_underscored:
+                                        self.__rename_time(out_file_var, group_index)
+                                    # add 1D information
+                                    if has_vertical(self.sources):
+                                        self.add_1d_attrs(out_file_var)
+                                    # Update list of processed input variables:
+                                    in_vars_processed += self.vars_in_file[in_file]
+                                    #print(f"make: processed variables: {in_vars_processed}")
+                            # Create merged file for this year and month:
+                            file_index = next(fidx_iter)
+                            out_file_month_1h = f"{self.outdir}/{self.ROMS_setup}_{yr}_m{m:02}.nc"
+                            if not os.path.exists(out_file_month_1h):
+                                # Merge hourly forcing files:
+                                print("create file: "+out_file_month_1h)
+                                print(f"    from files: {outfiles}")
+                                fstr = ' '.join(outfiles)
+                                self.cdo.merge(input=(fstr), output=out_file_month_1h, options=self.options)
+                                # Remove temporary files: note that we need to keep the non-ERA files,
+                                # since they may be needed for adjustments of future months.
+                                # cmd = ["/usr/bin/rm"]
+                                # Remove temporary files related to ERA data:
+                                # for f in outfiles:
+                                #     cmd.append(f)
+                                # subprocess.run(cmd, check=True)
+                                # Make any adjustments to variables necessary
+                                print(f"\033[1;32m\nApply adjustements to file:\033[0m {out_file_month_1h}")
+                                self.make_adjustments(out_file_month_1h, False, out_variables, yr, m, group_index)
+                                print()
+                    # Finalize climatological forcing data:
+                    out_file_1m = f"{self.outdir}/{self.ROMS_setup}_frc_monthly_clim.nc"
+                    if not os.path.exists(out_file_1m):
+                        # Include frc files from other data sources, if any are present: they 
+                        # are needed for certain adjustments (e.g. for computing dQdSST)
+                        clim_frc_files = []
+                        for dd in data_sources:
+                            if dd=="pCO2" or dd=="ERA5":
+                                continue
+                            clim_frc_files += glob.glob(f"{self.outdir}/{self.ROMS_setup}_gr?_{dd}.nc")
+                        # Make sure the monthly files have a time dimension "time_monthly" instead of "time":
+                        for f in clim_frc_files:
+                            nc = netCDF4.Dataset(f)
+                            # Look for time dimension:
+                            tdim = ""
+                            if "time" in nc.dimensions:
+                                tdim = "time"
+                            elif "T" in nc.dimensions:
+                                tdim = "T"
+                            elif "time_monthly" in nc.dimensions or "pco2_time" in nc.dimensions:
+                                # Okay, since time dim has already been renamed
+                                continue
+                            else:
+                                nc.close()
+                                msg = f"no time dimension found in file {f}"
+                                raise ValueError(msg)
+                            tdim_len = len(tdim)
+                            is_pco2 = False
+                            for var in nc.variables:
+                                if 'co2' in var or 'CO2' in var:
+                                    is_pco2 = True
+                            nc.close()
+                            if tdim_len == 12 and not is_pco2:
+                                # Rename time dim to "time_monthly":
+                                print(f"rename {tdim} --> time_monthly in: {f}")
+                                subprocess.run([Global_settings.ncrename,"-d",f"{tdim},time_monthly","-v",
+                                    f"{tdim},time_monthly",f,f"{f}_trenamed"], check=True)
+                                subprocess.run(["/usr/bin/mv",f"{f}_trenamed",f], check=True)
+                            if is_pco2:
+                                # Rename time dim to "pco2_time":
+                                print(f"rename {tdim} --> pco2_time in: {f}")
+                                subprocess.run([Global_settings.ncrename,"-d",f"{tdim},pco2_time","-v",
+                                    f"{tdim},pco2_time",f,f"{f}_trenamed"], check=True)
+                                subprocess.run(["/usr/bin/mv",f"{f}_trenamed",f], check=True)
+                        # Merge monthly forcing files:
+                        print("create file: "+out_file_1m)
+                        print(f"    from files: {clim_frc_files}")
+                        fstr = ' '.join(clim_frc_files)
+                        self.cdo.merge(input=(fstr), output=out_file_1m, options=self.options)
                         # Make any adjustments to variables necessary
-                        #self.make_adjustments(out_file, out_variables, group_index, var_files, all_vars)
-                        # Rename time to starting with an underscore if necessary
-                        if self.time_underscored:
-                            self.__rename_time(out_file, group_index)
-                        # add 1D information
-                        if has_vertical(self.sources):
-                            self.add_1d_attrs(out_file)
-                # Merge per variable cdo output files:
-                file_index = next(fidx_iter)
-                out_file = self.outfile[:-3] + '_' + str(group_index) + '_' + str(file_index) + '.nc'
-                if not os.path.exists(out_file):
-                    print("create file: "+out_file)
-                    print(f"    from files: {outfiles}")
-                    self.cdo.merge(input=(' '.join(outfiles)), output=out_file, options=self.options)
-                # Make any adjustments to variables necessary
-                print(f"adjustements: out_file = {out_file}")
-                print(f"adjustements: out_variables = {out_variables}")
-                self.make_adjustments(out_file, out_variables, group_index, group_files, all_vars)
+                        print(f"\033[1;32m\nApply adjustements to file:\033[0m {out_file_1m}")
+                        self.make_adjustments(out_file_1m, True, out_variables, yr, m, group_index)
+                else:
+                    # Unknown data source:
+                    msg = f"unknown data source: {group['data_source']}"
+                    raise ValueError(msg)
 
     @staticmethod
     def __rename_time(file, group_index):
@@ -361,13 +583,14 @@ class PreProcessorFrc:
     def add_time_underscores(self):
         self.time_underscored = True
 
-    def make_adjustments(self, file: str, out_variables: set, group_index: int, group_files: str, all_vars: set):
+    def make_adjustments(self, file: str, is_clim: bool, out_variables: set, 
+                         year: int, month: int, group_index: int):
         if self.verbose > 0:
             print("Making adjustments to file contents as per adjustments.")
         # Set some variables depending on the current group:
         tres = self.sources[group_index].get('time_resolution')
         dsource = self.sources[group_index].get('data_source')
-        if dsource == 'ERA5':
+        if not is_clim and dsource == 'ERA5':
             if tres == '1d':
                 # Daily ROMS forcing based on daily ERA5 data:
                 # Set scaling factors assuming that daily ERA5 data is used as input:
@@ -377,7 +600,7 @@ class PreProcessorFrc:
                 stime = 24/stepday
                 # Conversion factor to convert to time averages [sec^-1]:
                 stimei = 1/ (stime*3600)
-                # Shortwave radiation conversion factor: ei units: [m] (or [m]/"Integration time"), 
+                # Conversion factor: ei units: [m] (or [m]/"Integration time"), 
                 # i.e., [m/stime] or [m/12h] to  
                 # ROMs units [cm/day] for stime = 12 h: 100cm/12h = 200cm/day, 
                 # sign change due to different conventions
@@ -426,45 +649,42 @@ class PreProcessorFrc:
             wind_stress_scale = None
             swrad_scale = None
 
-        for adjustment in self.adjustments:
-            # If a variable in out_var_names is not preprovided or it doesn't produce variables
-            if len(adjustment['out_var_names'] - all_vars) > 0 or len(adjustment['out_var_names']) == 0:
-                # If the file has all the necessary inputs
-                if len(adjustment['in_var_names'] & out_variables) == len(adjustment['in_var_names']):
-                    # If the output isn't already pre-calculated and all the inputs are in the same file
-                    if self.verbose > 0:
-                        adj_name = str(adjustment['func'].__name__)
-                        print("Calling adjustment: " + adj_name)
-                        sys.stdout.flush()
-                        # import pdb
-                        t1 = time.time()
-                        adjustment['func'](file, group_files=group_files, group_index=group_index, options=self.options,
-                                            swflux_scale=swflux_scale, wind_stress_scale=wind_stress_scale,
-                                            swrad_scale=swrad_scale,
-                                            seaicefile=self.seaice_file, snowicefile=self.snowice_file,
-                                            adjustments=self.adjustments, **vars(self))
-                        t2 = time.time()
-                        print(f"time for adjustment {adj_name}: {t2-t1:.1f} s")
-                        sys.stdout.flush()
-                        # Update out_variables, if this adjustment has added a variable:
-                        out_variables |= adjustment['out_var_names']
-                    # try:
-                    #     if self.verbose > 0:
-                    #         print("Calling " + str(adjustment))
-                    #     adjustment['func'](file, group_index=group_index, group_files=group_files, options=self.options,
-                    #                        adjustments=self.adjustments, **vars(self))
-                    # except TypeError as missingflag:
-                    #     print("A flag necessary to run an adjustment was missing, so the adjustment was skipped.")
-                    #     print("Culprit(s): " + str(missingflag))
-                    #     print("File: " + file)
-                    #     print("Please review the documentation on flags and the adjustments you have chosen.")
-                    #     print("If the number of culprit arguments seems extremely long,"
-                    #           " maybe you forgot to add **kwargs to your function?")
-                    #     print("If you still wish to perform the adjustment, then you may call the adjustment manually.")
-                elif len(adjustment['in_var_names'] & out_variables) >= 1:
-                    print("Warning: The variables needed to calculate " + str(adjustment['out_var_names']) +
-                          " were not all present in the same file! Variables needed: " +
-                          str(adjustment['in_var_names']))
+        # Get list of variables in file passed in by arg "file":
+        nc = netCDF4.Dataset(file)
+        in_variables = set(nc.variables)
+        nc.close()
+        if is_clim:
+            ladjust = self.adjustments_clim
+        else:
+            ladjust = self.adjustments
+        for adjustment in ladjust:
+            adj_name = str(adjustment['func'].__name__)
+            if not (adjustment['out_var_names'].issubset(out_variables)):
+                print(f"SKIP adjustment {adj_name} since out variables condition is not satisfied")
+                print(f"   adjustment['out_var_names'] = {adjustment['out_var_names']}")
+                print(f"   all output variables = {out_variables}")
+                continue
+            if not (adjustment['in_var_names'].issubset(in_variables)):
+                print(f"SKIP adjustment {adj_name} since input variables condition is not satisfied")
+                print(f"   adjustment['in_var_names'] = {adjustment['in_var_names']}")
+                print(f"   all input variables = {in_variables}")
+                continue
+
+            if self.verbose > 0:
+                adj_name = str(adjustment['func'].__name__)
+                print("Calling adjustment: " + adj_name)
+                sys.stdout.flush()
+            t1 = time.time()
+            adjustment['func'](file, group_index=group_index, options=self.options,
+                                swflux_scale=swflux_scale, wind_stress_scale=wind_stress_scale,
+                                swrad_scale=swrad_scale, year=year, month=month,
+                                seaicefile=self.seaice_file, snowicefile=self.snowice_file,
+                                adjustments=self.adjustments, **vars(self))
+            t2 = time.time()
+            print(f"time for adjustment {adj_name}: {t2-t1:.1f} s")
+            sys.stdout.flush()
+            # Update out_variables, if this adjustment has added a variable:
+            out_variables |= adjustment['out_var_names']
 
     def get_zeta(self, zeta_source):
         temp = self.cdo.remapbil(self.scrip_grid, input="-selname," + zeta_source['name'] + " " + zeta_source['file'],

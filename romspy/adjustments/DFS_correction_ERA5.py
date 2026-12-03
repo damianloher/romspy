@@ -3,10 +3,39 @@ import cdo
 import os
 import numpy as np
 from romspy import Global_settings
+from romspy import get_era_filename
 
 """
 Implements the Drakkar correction based on the Romstools code.
 """
+
+# Suggested by Copilot:
+def build_interp_weights(xin, xout):
+    """
+    Construct interpolation matrix W such that
+ 
+        y = W @ x
+ 
+    performs linear interpolation from xin to xout.
+    """
+ 
+    n_in = len(xin)
+    n_out = len(xout)
+ 
+    W = np.zeros((n_out, n_in), dtype=np.float32)
+ 
+    idx = np.searchsorted(xin, xout, side="right") - 1
+    idx = np.clip(idx, 0, n_in - 2)
+ 
+    x0 = xin[idx]
+    x1 = xin[idx + 1]
+ 
+    w1 = (xout - x0) / (x1 - x0)
+    w0 = 1.0 - w1
+    rows = np.arange(n_out)
+    W[rows, idx] = w0
+    W[rows, idx + 1] = w1
+    return W
 
 def regrid_dfs_to_romsgrid(grd_file,out_dir,cdo_options,**kwargs):
     """
@@ -23,11 +52,11 @@ def regrid_dfs_to_romsgrid(grd_file,out_dir,cdo_options,**kwargs):
     roms_setup = kwargs.get('ROMS_setup', 'pactcs30')
     out_file = f'{out_dir}/{roms_setup}_dfs_factors_roms.nc'
     if os.path.exists(out_file):
-        print('found DFS correction factors on ROMS grid: '+out_file)
+        print('   found DFS correction factors on ROMS grid: '+out_file)
         return out_file
     verbose = kwargs.get('verbose', False)
     if verbose:
-        print('interpolate DFS correction factors to ROMS grid')
+        print('   interpolate DFS correction factors to ROMS grid')
     # Create output folder if it does not exist:
     if not os.path.exists(out_dir):
         os.makedirs(out_dir)
@@ -79,11 +108,11 @@ def interpolate_clim_dfs_factors_to_daily(output_dir,infile,**kwargs):
     out_fname = f'{output_dir}/{roms_setup}_dfs_factors_roms_366_days.nc'
     # Return if this file already exists:
     if os.path.exists(out_fname):
-        print('found file with daily DFS correction factors: '+out_fname)
+        print('   found file with daily DFS correction factors: '+out_fname)
         return out_fname
     verbose = kwargs.get('verbose', False)
     if verbose:
-        print('compute daily DFS correction factors from monthly')
+        print('   compute daily DFS correction factors from monthly')
     vlist = ['factor_dswr', 'factor_dlwr']
     molen = np.array([31,29,31,30,31,30,31,31,30,31,30,31])
     molen2 = np.zeros((13))
@@ -99,7 +128,7 @@ def interpolate_clim_dfs_factors_to_daily(output_dir,infile,**kwargs):
     nc.close()
     # Create output file, dimensions and variables:
     if verbose:
-        print('creating '+out_fname)
+        print('   creating '+out_fname)
     nc_out = netCDF4.Dataset(out_fname,'w')
     nc_out.createDimension('xi_rho', size=nx)
     nc_out.createDimension('eta_rho', size=ny)
@@ -123,28 +152,54 @@ def interpolate_clim_dfs_factors_to_daily(output_dir,infile,**kwargs):
     nc_out.remark1 = f'Created using ROMSpy on {now.strftime("%d-%b-%Y %H:%M")}'
     import subprocess
     result = subprocess.run(['git', 'rev-list', '--max-count=1', 'HEAD', 'HEAD'],
-                            cwd=os.path.dirname(__file__), stdout=subprocess.PIPE)
+                            cwd=os.path.dirname(__file__), check=True, stdout=subprocess.PIPE)
     git_commit = result.stdout[:-1].decode('utf-8')
     nc_out.remark2 = 'ROMSpy commit: '+git_commit
-    # Do the interpolations:
+    # Do the interpolations: the following code was suggested by Copilot
+    W = build_interp_weights(midmo, mid_daily)
+    nc_in = netCDF4.Dataset(infile, 'r')
     for var in vlist:
         if verbose:
-            print('   interpolate '+var+'...')
-        nc_in = netCDF4.Dataset(infile,'r')
+            print(f'   interpolate {var} to daily resolution ...')
         vobj_in = nc_in.variables[var]
         vobj_out = nc_out.variables[var]
-        for j in range(ny):
-            for i in range(nx):
-                tmp = vobj_in[:,j,i]
-                tmp = np.concatenate(([tmp[-1]], tmp, [tmp[0]]))
-                func = scipy.interpolate.interp1d(midmo, tmp)
-                vobj_out[:,j,i] = func(mid_daily)
-        nc_in.close()
-    nc_out.close()
+        # (12, ny, nx)
+        data = vobj_in[:]
+        # (14, ny, nx)
+        data_ext = np.concatenate(
+            (
+                data[-1:, :, :],
+                data,
+                data[:1, :, :]
+            ),
+            axis=0
+        )
+        # Make sure datq_ext is a numpy array, not a masked array:
+        data_ext = data_ext.filled(np.nan)
+        data2d = data_ext.reshape(14, -1)
+        daily2d = W @ data2d
+        vobj_out[:] = daily2d.reshape(366, ny, nx).astype(np.float32)
+    nc_in.close()
+
+    # Slow version:
+    # for var in vlist:
+    #     if verbose:
+    #         print('   interpolate '+var+' to daily resolution ...')
+    #     nc_in = netCDF4.Dataset(infile,'r')
+    #     vobj_in = nc_in.variables[var]
+    #     vobj_out = nc_out.variables[var]
+    #     for j in range(ny):
+    #         for i in range(nx):
+    #             tmp = vobj_in[:,j,i]
+    #             tmp = np.concatenate(([tmp[-1]], tmp, [tmp[0]]))
+    #             func = scipy.interpolate.interp1d(midmo, tmp)
+    #             vobj_out[:,j,i] = func(mid_daily)
+    #     nc_in.close()
+    # nc_out.close()
     return out_fname
 
 
-def create_era_frc_radiation(era_path,grd_file,weight_file,out_dir,year,month,
+def create_era_frc_radiation(grd_file,out_dir,year,month,
                              era_nr_trecs_day,timavg,cdo_options,**kwargs):
     """
     Creates the ERA radiation data file for a specified year and month
@@ -164,7 +219,7 @@ def create_era_frc_radiation(era_path,grd_file,weight_file,out_dir,year,month,
     """
     verbose = kwargs.get('verbose', False)
     if verbose:
-        print(f'create ERA5 radiation files for year {year}, month {month}')
+        print(f'   create ERA5 radiation files for year {year}, month {month}')
     lcdo = cdo.Cdo(debug=verbose)
     # read grid information:
     nc = netCDF4.Dataset(grd_file,'r')
@@ -180,7 +235,7 @@ def create_era_frc_radiation(era_path,grd_file,weight_file,out_dir,year,month,
     # Create output file, overwriting any existing file with the
     # same name:
     if verbose:
-        print(f'create ERA5 frc radiation file: {out_fname}')
+        print(f'   create ERA5 frc radiation file: {out_fname}')
     nc_out = netCDF4.Dataset(out_fname,'w')
     nc_out.createDimension('xi_u', size=Lp-1)
     nc_out.createDimension('eta_u', size=Mp)
@@ -211,32 +266,13 @@ def create_era_frc_radiation(era_path,grd_file,weight_file,out_dir,year,month,
         if var == 'str':
             vobj_out = nc_out.variables['sthrad']
             vobj_out_time = nc_out.variables['sthr_time']
-            infile = f'{era_path}/{year}/ERA5_{year}_{month:02}.nc'
-            if not os.path.exists(infile):
-                infile = f'{era_path}/for_romstools/{year}/ERA5_{year}_{month:02}.nc'
-                if not os.path.exists(infile):
-                    infile = f'{era_path}/{year}/ERA5_{year}_{month:02}_daily.nc'
-                    if not os.path.exists(infile):
-                        msg = 'no ERA5 data found for variable "str" (surface net thermal radiation)'
-                        raise ValueError(msg)
         else:
             vobj_out = nc_out.variables['dlwrad']
             vobj_out_time = nc_out.variables['dlw_time']
-            infile = f'{era_path}/{year}/ERA5_{year}_{month:02}_strd.nc'
-            if not os.path.exists(infile):
-                infile = f'{era_path}/for_romstools/{year}/ERA5_{year}_{month:02}_strd.nc'
-                if not os.path.exists(infile):
-                    infile = f'{era_path}/{year}/ERA5_{year}_{month:02}_strd_daily.nc'
-                    if not os.path.exists(infile):
-                        infile = f'{era_path}/{year}/ERA5_{year}_{month:02}.nc'
-                        if not os.path.exists(infile):
-                            infile = f'{era_path}/for_romstools/{year}/ERA5_{year}_{month:02}.nc'
-                            if not os.path.exists(infile):
-                                infile = f'{era_path}/{year}/ERA5_{year}_{month:02}_daily.nc'
-                                if not os.path.exists(infile):
-                                    msg = 'no ERA5 data found for variable "strd" (surface longwave downward radiation)'
-                                    raise ValueError(msg)
-        outfile = lcdo.remap(grd_file + ',' + weight_file, input=(f' -selname,{var}' + ' ' + infile),
+        infile = get_era_filename.get_era_filename(var,year,month,"hourly")
+        # outfile = lcdo.remap(grd_file + ',' + weight_file, input=(f' -selname,{var}' + ' ' + infile),
+        #             options=cdo_options)
+        outfile = lcdo.remapbil(grd_file, input=(f' -selname,{var}' + ' ' + infile),
                     options=cdo_options)
         # Scale variable in outfile:
         nc_in = netCDF4.Dataset(outfile, 'r')
@@ -277,10 +313,57 @@ def create_era_frc_radiation(era_path,grd_file,weight_file,out_dir,year,month,
     # Close output file:
     nc_out.close()
     if verbose:
-        print('created radiation file: '+out_fname)
+        print('   created radiation file: '+out_fname)
     # Return path to output file:
     return out_fname
 
+
+def make_drakkar_correction_bulk(file,DFS_corr_factor_file,month,tsteps_perday,**kwargs):
+    """
+    Performs the Drakkar correction on a single file
+    :param file: forcing file on which the correction is to be done
+    :param DFS_corr_factor_file: file containing the correction factor on the ROMS grid
+    :param rad_file: file containing ERA5 radiation data
+    :param month: month covered by forcing file given by argument "file" (1=January, 12=December)
+    :param tsteps_perday: number of time records per day in forcing file given by argument "file"
+    Can have any of the following optional arguments:
+        verbose - whether to print runtime information - default false
+    """
+    # Check first if the Drakkar correction can be done at all:
+    nc_frc = netCDF4.Dataset(file,'r')
+    if not ("swrad" in nc_frc.variables and "lwrad_down" in nc_frc.variables):
+        print(f'   skip Drakkar correction: one or both of swrad and lwrad_down not present in {file}')
+        nc_frc.close()
+        return
+    nc_frc.close()
+    verbose = kwargs.get('verbose', False)
+    if verbose:
+        print('   apply Drakkar correction to '+file)
+    # Determine the first time record to use for the correction
+    # factors (assuming they are daily):
+    molen = np.array([0,31,29,31,30,31,30,31,31,30,31,30,31])
+    nrdays = np.cumsum(molen)
+    t_dfs_ini = nrdays[month-1]
+    # Open Netcdf files and loop over the forcing time records:
+    nc_frc = netCDF4.Dataset(file,'a')
+    nc_corr_fac = netCDF4.Dataset(DFS_corr_factor_file,'r')
+    nt = len(nc_frc.dimensions['time'])
+    for t in range(nt):
+        swrad = nc_frc.variables['swrad'][t,:]
+        lwrad_down = nc_frc.variables['lwrad_down'][t,:]
+        t_dfs = t_dfs_ini + t//tsteps_perday
+        #if verbose:
+        #    print(f'   t_ROMS_frc = {t}, t_DFS = {t_dfs}')
+        factor_swrad = nc_corr_fac['factor_dswr'][t_dfs,:]
+        factor_dlwrad = nc_corr_fac['factor_dlwr'][t_dfs,:]
+        # Do the correction:
+        swrad_corr = factor_swrad*swrad
+        lwrad_down_corr = factor_dlwrad*lwrad_down
+        # Write corrected fluxes to forcing file:
+        nc_frc['lwrad_down'][t,:] = lwrad_down_corr
+        nc_frc['swrad'][t,:] = swrad_corr
+    nc_corr_fac.close()
+    nc_frc.close()
 
 def make_drakkar_correction(file,DFS_corr_factor_file,rad_file,month,tsteps_perday,**kwargs):
     """
@@ -302,7 +385,7 @@ def make_drakkar_correction(file,DFS_corr_factor_file,rad_file,month,tsteps_perd
     nc_frc.close()
     verbose = kwargs.get('verbose', False)
     if verbose:
-        print('apply Drakkar correction to '+file)
+        print('   apply Drakkar correction to '+file)
     # Determine the first time record to use for the correction
     # factors (assuming they are daily):
     molen = np.array([0,31,29,31,30,31,30,31,31,30,31,30,31])

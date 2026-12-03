@@ -22,6 +22,15 @@ def adjust_vectors(cdo, in_file, target_grid, variables, options, verbose=True, 
     :return:
     """
 
+    with netCDF4.Dataset(in_file, mode='r+') as _in:
+        if len(variables[0])<2 or not variables[0][0] in _in.variables or not variables[0][1] in _in.variables:
+            # Variables to be rotated are not in this file, so
+            # we exit:
+            print(f"   shift_grid: did not find all of the necessary variables --> return")
+            if out_file is not None:
+                os.rename(in_file,out_file)
+                return out_file
+            return in_file
     split = os.path.split(in_file)
     temp_out_path = os.path.join(split[0], "temp_" + split[1])
     with netCDF4.Dataset(target_grid, mode='r') as target:
@@ -148,8 +157,7 @@ def adjust_vectors(cdo, in_file, target_grid, variables, options, verbose=True, 
     if out_file is not None:
         os.rename(in_file,out_file)
         return out_file
-    else:
-        return in_file
+    return in_file
 
 
 def shift(h: np.ndarray, grid_type: int):

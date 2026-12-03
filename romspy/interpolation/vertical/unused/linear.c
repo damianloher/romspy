@@ -25,8 +25,8 @@ void create_weights(float *__restrict__ depth_in_array, unsigned long long int d
      * weight_array : 4D array where the first arrays are of the same size as depth_at_each_point_array
      *                and the last array is a pair of [lower index, upper index,  percent]
      * */
-    if (depth_in_array[depth_in_len >> 1] > 0) {
-        for (unsigned int i = 0; i < depth_in_len; i++) {
+    for (unsigned int i = 0; i < depth_in_len; i++) {
+        if (depth_in_array[i] < 0.0) {
             depth_in_array[i] = -depth_in_array[i];
         }
     }

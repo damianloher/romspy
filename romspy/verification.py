@@ -94,6 +94,8 @@ def has_vertical(sources: list) -> bool:
     :return:
     """
     for group in sources:
+        if group.get('vertical', False):
+            return True
         for variable in group['variables']:
             if variable.get('vertical', False):
                 return True

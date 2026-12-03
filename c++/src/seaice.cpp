@@ -228,7 +228,8 @@ void ROMS_forcing::make_seaice_correction(std::vector<std::string> frc_files, in
     array_2d shflux_ice_frc(boost::extents[ny][nx]);
     array_2d swrad_ice_frc(boost::extents[ny][nx]);
     int i1, i2, t1, t2, idx;
-    float cff, time_factor, tmp, tmp1, tmp2;
+    float time_factor, tmp, tmp1, tmp2;
+    double cff;
     float shflux_ice_lat, shflux_ice_melt, shflux_melt, shflux_ice_freeze, shflux_ice_sen;
     size_t nt_frc;
     bool sustr_on_ugrid, svstr_on_vgrid;
@@ -431,25 +432,25 @@ void ROMS_forcing::make_seaice_correction(std::vector<std::string> frc_files, in
             v_swrad_frc.getVar({t,0,0}, {1,ny,nx}, swrad_frc.data());
             for (int j=0; j<ny; ++j)
                 for (int i=0; i<nx; ++i) {
-                    tmp = swrad_frc[j][i]/(1-albedo[j][i]);  // swrad_in in Matlab code
-                    swrad_frc[j][i] = tmp*(1-seaice_curr[j][i])*(1.0f-albedo_ocean);
+                    tmp = swrad_frc[j][i]/(1.0f-albedo[j][i]);  // swrad_in in Matlab code
+                    swrad_frc[j][i] = tmp*(1.0f-seaice_curr[j][i])*(1.0f-albedo_ocean);
                     swrad_ice_frc[j][i] = tmp*seaice_curr[j][i]*(1.0f-albedo_ice);
                 }
             v_swflux_frc.getVar({t,0,0}, {1,ny,nx}, swflux_frc.data());
             for (int j=0; j<ny; ++j)
                 for (int i=0; i<nx; ++i)
-                    swflux_frc[j][i] += 1.3*swflux_seaice_curr[j][i];
+                    swflux_frc[j][i] += 1.3f*swflux_seaice_curr[j][i];
             // Heat flux:
             v_shflux_frc.getVar({t,0,0}, {1,ny,nx}, shflux_frc.data());
             for (int j=0; j<ny; ++j)
                 for (int i=0; i<nx; ++i) {
                     tmp = shflux_frc[j][i];  // shflux_atm in Matlab code
                     shflux_ice_frc[j][i] = tmp*seaice_curr[j][i];  // heat flux into sea ice
-                    shflux_frc[j][i] = tmp*(1.0-seaice_curr[j][i]);  // heat flux that goes directly into the ocean
+                    shflux_frc[j][i] = tmp*(1.0f-seaice_curr[j][i]);  // heat flux that goes directly into the ocean
                 }
             for (int j=0; j<ny; ++j)
                 for (int i=0; i<nx; ++i) {
-                    shflux_ice_lat = 1.3*shflux_seaice_curr[j][i]; // latent heat flux associated with melting and freezing
+                    shflux_ice_lat = 1.3f*shflux_seaice_curr[j][i]; // latent heat flux associated with melting and freezing
                     shflux_ice_melt = shflux_ice_lat>0 ? 0.0f : shflux_ice_lat;
                     //shflux_ice_melt(shflux_ice_lat>0)=0;
                     //shflux_ice_freeze=shflux_ice_lat;
@@ -465,7 +466,7 @@ void ROMS_forcing::make_seaice_correction(std::vector<std::string> frc_files, in
                     shflux_ice_frc[j][i] += shflux_ice_freeze + swrad_ice_frc[j][i];
                     shflux_melt = shflux_ice_melt + shflux_snowice_curr[j][i];  // total latent heat from sea ice and snow melt
                     // Scale 90% of sensible flux (stored heat) with total melt, 10% heat conduction:
-                    shflux_ice_sen = 0.9 * shflux_melt * nansum_shflux_ice/nansum_shflux_melt + 0.1*shflux_ice_frc[j][i];
+                    shflux_ice_sen = 0.9f * shflux_melt * nansum_shflux_ice/nansum_shflux_melt + 0.1f*shflux_ice_frc[j][i];
                     //shflux_ice_sen=(shflux_melt./...
                     //    repmat(nansum(shflux_melt(:)),size(shflux_ice)).*...
                     //    repmat(nansum(shflux_ice(:).*0.9),size(shflux_ice)))+shflux_ice.*0.1; 
@@ -488,13 +489,13 @@ void ROMS_forcing::make_seaice_correction(std::vector<std::string> frc_files, in
                     for (int i=0; i<nx_sustr; ++i) {
                         tmp1 = 0.5f * (seaice_curr[j][i]+seaice_curr[j][i+1]);
                         tmp2 = sustr[j][i] * tmp1 * (1.0f - tmp1);
-                        sustr[j][i] = sustr[j][i]*(1.0-tmp1) + tmp2;
+                        sustr[j][i] = sustr[j][i]*(1.0f-tmp1) + tmp2;
                     }
             } else {
                 for (int j=0; j<ny; ++j)
                     for (int i=0; i<nx; ++i) {
                         tmp = sustr[j][i] * seaice_curr[j][i] * (1.0f - seaice_curr[j][i]);
-                        sustr[j][i] = sustr[j][i]*(1.0-seaice_curr[j][i]) + tmp;
+                        sustr[j][i] = sustr[j][i]*(1.0f-seaice_curr[j][i]) + tmp;
                     }
             }
             v_sustr.putVar({t,0,0}, {1,ny,nx_sustr}, sustr.data());
@@ -513,13 +514,13 @@ void ROMS_forcing::make_seaice_correction(std::vector<std::string> frc_files, in
                     for (int i=0; i<nx; ++i) {
                         tmp1 = 0.5f * (seaice_curr[j][i]+seaice_curr[j+1][i]);
                         tmp2 = svstr[j][i] * tmp1 * (1.0f - tmp1);
-                        svstr[j][i] = svstr[j][i]*(1.0-tmp1) + tmp2;
+                        svstr[j][i] = svstr[j][i]*(1.0f-tmp1) + tmp2;
                     }
             } else {
                 for (int j=0; j<ny; ++j)
                     for (int i=0; i<nx; ++i) {
                         tmp = svstr[j][i] * seaice_curr[j][i] * (1.0f - seaice_curr[j][i]);
-                        svstr[j][i] = svstr[j][i]*(1.0-seaice_curr[j][i]) + tmp;
+                        svstr[j][i] = svstr[j][i]*(1.0f-seaice_curr[j][i]) + tmp;
                     }
             }
             v_svstr.putVar({t,0,0}, {1,ny_svstr,nx}, svstr.data());
