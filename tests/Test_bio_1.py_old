@@ -19,6 +19,8 @@ ROMS_grid = "/net/sea/work/loher/ROMSOC/grd/pactcs30_grd.nc"
 # Folder where output files will be stored:
 #outdir = '/net/sea/work/loher/ROMSpy_output/clm02'
 outdir = '/net/sea/work/NO_IAC_BACKUPS_DIR/loher/ROMSpy_output/clim'
+# Year of initial conditions: ini file will be created at Jan 1 of that year
+ini_year = 1979
 
 
 sources_clm = [
@@ -155,16 +157,8 @@ sources_clm = [
 ]
 
 print("Output folder: "+outdir)
-# pCO2 forcing:
-# preproc_frc = PreProcessorBioFrc(ROMSsetup, outdir, ROMS_grid, sources_frc, layers=64, hc=250.0,
-#                            tcline=250.0, theta_s=10.0, theta_b=4,
-#                            fillmiss_after_hor=True, verbose=1)
-# preproc_frc.adjustments = forcing_adjustments
-# preproc_frc.mark_as_vectors('u','v')
-# preproc_frc.obc = [1, 0, 0, 0] # open at [S, E, N, W]
-# preproc_frc.make()
 
-# Create clim files, with 64 vertical levels:
+# Create clim file (will be used for initial and boundary conditions):
 preproc_clm = PreProcessorClm(ROMSsetup, outdir, ROMS_grid, sources_clm, layers=64, hc=250.0,
                            tcline=250.0, theta_s=10.0, theta_b=4,
                            use_ROMS_grdfile=True,
@@ -174,17 +168,15 @@ preproc_clm.adjustments = clim_adjustments
 preproc_clm.obc = [1, 0, 0, 0] # open at [S, E, N, W]
 preproc_clm.make()
 
-sys.exit(0)
-
 # Initial condition:
-ini_year = 1979
-clm_files = glob.glob(f"{outdir}/pactcs30_clm_*.nc")
-preproc_ini = PreProcessorIni(ROMSsetup, outdir, ROMS_grid, ini_year, clm_files)
+clm_file = f"{outdir}/{ROMSsetup}_clm.nc"
+preproc_ini = PreProcessorIni(ROMSsetup, outdir, ROMS_grid, ini_year, clm_file,
+                layers=64)
 preproc_ini.adjustments = ini_adjustments
 preproc_ini.make()
 
 # Boundary files:
-preproc_bry = PreProcessorBry(clm_files, ROMSsetup, ROMS_grid,
+preproc_bry = PreProcessorBry(clm_file, ROMSsetup, ROMS_grid,
                               obc=[1,0,0,0], layers=64, hc=250.0, tcline=250.0,
                               theta_s=10.0, theta_b=4.0, verbose=True)
 preproc_bry.adjustments = bry_adjustments

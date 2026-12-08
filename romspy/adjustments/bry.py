@@ -4,14 +4,14 @@ License: GNU GPL2+
 """
 
 import netCDF4
-from romspy.adjustments import biology_params
+from romspy import Global_settings
 
 # Corrects DIC based on CESM output given on a 1x1 lat-lon grid:
 def dic_adjustment(file: str, **kwargs):
     # Years for which to compute DIC difference
     # More precisely, DIC[year2] - DIC[year1] is computed on the ROMS grid:
-    import pdb
-    pdb.set_trace()
+    # import pdb
+    # pdb.set_trace()
     sources = kwargs['sources']
     group_index = kwargs['group_index']
     if not 'var_group' in sources[group_index]:
@@ -31,16 +31,16 @@ def dic_adjustment(file: str, **kwargs):
         raise ValueError(msg)
     year1 = clm_year
     year2 = kwargs['years_second']
-    if year1 < biology_params.CESM_DIC_ANN_FIRST_YR:
-        msg = f'year_first must be >= {biology_params.CESM_DIC_ANN_FIRST_YR}'
+    if year1 < Global_settings.CESM_DIC_ANN_FIRST_YR:
+        msg = f'year_first must be >= {Global_settings.CESM_DIC_ANN_FIRST_YR}'
         raise ValueError(msg)
-    if year2 > biology_params.CESM_DIC_ANN_LAST_YR:
-        msg = f'year_second must be <= {biology_params.CESM_DIC_ANN_LAST_YR}'
+    if year2 > Global_settings.CESM_DIC_ANN_LAST_YR:
+        msg = f'year_second must be <= {Global_settings.CESM_DIC_ANN_LAST_YR}'
         raise ValueError(msg)
     # Get difference of DIC annual means:
-    nc = netCDF4.Dataset(biology_params.CESM_DIC_ANN_MEANS,'r')
-    t1 = year1 - biology_params.CESM_DIC_ANN_FIRST_YR
-    t2 = year2 - biology_params.CESM_DIC_ANN_FIRST_YR
+    nc = netCDF4.Dataset(Global_settings.CESM_DIC_ANN_MEANS,'r')
+    t1 = year1 - Global_settings.CESM_DIC_ANN_FIRST_YR
+    t2 = year2 - Global_settings.CESM_DIC_ANN_FIRST_YR
     delta_dic = (nc.variables['DIC'][t2,:] - nc.variables['DIC'][t1,:])
     nc.close()
     return delta_dic

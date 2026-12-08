@@ -68,6 +68,45 @@ clim_mon['SiO3'] = {'data': sio3_mon_data, 'var': sio3_mon_var}
 use_bulk_fluxes = False
 cdo_omp_nthreads = 32
 
+ini_vars_2d = [
+    ["ubar", "vertically integrated u-momentum component", "meter second-1"],
+    ["vbar", "vertically integrated v-momentum component", "meter second-1"],
+    ["zeta", "free-surface", "meter"],
+]
+ini_vars_3d = [
+    ["u", "u-momentum component", "meter second-1"],
+    ["v", "v-momentum component", "meter second-1"],
+    ["temp", "potential temperature", "Celsius"],
+    ["salt", "salinity", "PSU"],
+    ["NO3", "Nitrate", "mmol m-3"],
+    ["NH4", "Ammonia", "mmol m-3"],
+    ["PO4", "Phosphate", "mmol m-3"],
+    ["SiO3", "Silicate", "mmol m-3"],
+    ["O2", "Oxygen", "mmol m-3"],
+    ["Fe", "Dissolved iron", "mmol Fe m-3"],
+    ["DIC", "Dissolved inorganic carbon", "mmol C m-3"],
+    ["Alk", "Alkalinity", "mmol m-3"],
+    ["DOC", "Dissolved organic carbon", "mmol C m-3"],
+    ["DON", "Dissolved organic nitrogen", "mmol N m-3"],
+    ["DONR", "Dissolved organic nitrogen", "mmol N m-3"],
+    ["DOP", "Dissolved organic phosphate", "mmol P m-3"],
+    ["DOPR", "Dissolved organic phosphate", "mmol P m-3"],
+    ["DOFE", "Dissolved organic iron", "mmol Fe m-3"],
+    ['SPCHL','Small phytoplankton chlorophyll','mg Chla m-3'],
+    ['DIATCHL','Diatom chlorophyll','mg Chla m-3'],
+    ['DIAZCHL','Diazotroph chlorophyll','mg Chla m-3'],
+    ['SPC','Small phytoplankton carbon','mMol C m-3'],
+    ['SPFE','Small phytoplankton iron','mmol Fe m-3'],
+    ['SPCACO3','Small phytoplankton carbonate','mmol CaCO3 m-3'],
+    ['DIATC','Diatom carbon','mMol C m-3'],
+    ['DIATSI','Diatom silicate','mmol Si m-3 '],
+    ['DIATFE','Diatom iron','mmol Fe m-3'],
+    ['DIAZC','Diazotroph carbon','mmol C m-3'],
+    ['DIAZFE','Diazotroph iron','mmol Fe m-3'],
+    ['ZOOC','Zooplankton carbon','mg C m-3'],
+]
+ini_vars_all = ini_vars_2d + ini_vars_3d
+
 ##################### BIOLOGY #####################################################################
 # How to split the total Chl into SP, Diat, and Diaz:
 # CHL_SP_RATIO  = 0.9

@@ -169,7 +169,7 @@ def apply_vert_weights(cdo, weight_file: str, file: str, outfile: str, variables
                 if time_dim_present:
                     # Time step wise interpolation
                     if verbose:
-                        print("   interpolating " + var + " vertically with C++ routine timestep wise")
+                        print("   interpolating " + var + " vertically timestep wise")
                     for i in range(time_len):
                         var_data = np.ascontiguousarray(var_obj[i], dtype=np.float32)
                         import sys
@@ -181,7 +181,7 @@ def apply_vert_weights(cdo, weight_file: str, file: str, outfile: str, variables
                 else:
                     # Interpolate all the data in one step:
                     if verbose:
-                        print("   interpolating " + var + " vertically with C++ routine")
+                        print("   interpolating " + var + " vertically")
                     var_data = np.ascontiguousarray(var_obj[:], dtype=np.float32)
                     import sys
                     sys.path.append(os.path.dirname(__file__)+"/../../../c++/build")

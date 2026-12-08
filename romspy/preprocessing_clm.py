@@ -300,11 +300,17 @@ class PreProcessorClm:
             print("   from files:"+' '.join(clm_files))
             self.cdo.merge(input=(' '.join(clm_files)), output=clm_file_out, options=self.options)
             #subprocess.run(["/usr/bin/rm",f"{self.outdir}/{self.ROMS_setup}_clm_*.nc"], check=True)
-        # Make any adjustments to variables necessary
-        #print(f"adjustements to file: {clm_file_out}")
-        #print(f"adjustements: out_variables = {out_variables}")
-        print(f"\033[1;32m\nApply adjustements to file:\033[0m {clm_file_out}")
-        self.make_adjustments(clm_file_out, out_variables, group_index, all_vars)
+            # Make any adjustments to variables necessary
+            #print(f"adjustements to file: {clm_file_out}")
+            #print(f"adjustements: out_variables = {out_variables}")
+            print(f"\033[1;32m\nApply adjustements to file:\033[0m {clm_file_out}")
+            self.make_adjustments(clm_file_out, out_variables, group_index, all_vars)
+            # Remove some temporary files:
+            cmd = f"/usr/bin/rm -f {self.outdir}/z_clm*"
+            subprocess.run(cmd, shell=True, check=True)
+            self.add_1d_attrs(clm_file_out)
+        else:
+            print("found file: "+clm_file_out)
 
     @staticmethod
     def __rename_time(file, group_index):

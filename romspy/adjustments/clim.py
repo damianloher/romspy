@@ -124,7 +124,7 @@ def vnames_adjustment(file: str, **kwargs):
     #cmd1 += "-v AT_NNGv2,Alk -v TCO2_NNGv2LDEO,DIC -v n_an,NO3 -v p_an,PO4 -v i_an,SiO3 -v o_an,O2"
     cmd = [Global_settings.ncrename,"-v",".t_an,temp","-v",".s_an,salt","-v",".msla,zeta","-v",".chlorophyll,TOT_CHL_SURF",
            "-v",".n_an,NO3","-v",".p_an,PO4","-v",".i_an,SiO3","-v",".o_an,O2",
-           "-v",".u,u_orig","-v",".v,v_orig",
+           "-v",".u,u_orig","-v",".v,v_orig","-v",".DONr,DONR","-v",".DOPr,DOPR",
            file,f_tmp]
     subprocess.run(cmd, check=True)
     subprocess.run(["/usr/bin/mv",f_tmp,file], check=True)

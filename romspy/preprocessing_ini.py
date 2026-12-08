@@ -4,6 +4,7 @@ import os
 import numpy as np
 from itertools import count
 import datetime
+from romspy import Global_settings
 
 from romspy.interpolation.interpolator import ShiftPairCollection
 from romspy.verification import test_cdo, has_vertical, verify_sources
@@ -18,7 +19,7 @@ License: GNU GPL2+
 
 
 class PreProcessorIni:
-    def __init__(self, ROMS_setup: str, outdir: str, ROMS_grd_file: str, year: int, clim_files: list, **kwargs):
+    def __init__(self, ROMS_setup: str, outdir: str, ROMS_grd_file: str, year: int, clim_file: str, **kwargs):
         """
         Contains universal methods for generating initial conditions from a set of clim files
 
@@ -43,27 +44,13 @@ class PreProcessorIni:
         print()
         self.ROMS_setup = ROMS_setup
         self.ROMS_grid_file = ROMS_grd_file
-        self.fname_ini = f"{outdir}/{self.ROMS_setup}_ini_{year}"
-        self.vars_2d = [
-            ["ubar", "vertically integrated u-momentum component", "meter second-1"],
-            ["vbar", "vertically integrated v-momentum component", "meter second-1"],
-            ["zeta", "free-surface", "meter"],
-        ]
-        self.vars_3d = [
-            ["u", "u-momentum component", "meter second-1"],
-            ["v", "v-momentum component", "meter second-1"],
-            ["temp", "potential temperature", "Celsius"],
-            ["salt", "salinity", "PSU"],
-        ]
+        self.fname_ini = f"{outdir}/{self.ROMS_setup}_ini_{year}.nc"
         # cdo
         self.cdo = cdo.Cdo(debug=kwargs.get('verbose', False))
         test_cdo(self.cdo)
-        self.clim_files = []
-        for f in clim_files:
-            if os.path.exists(f):
-                self.clim_files.append(f)
-        if len(self.clim_files) == 0:
-            raise ValueError('no clim files found')
+        self.clim_file = clim_file
+        if not os.path.exists(clim_file):
+            raise ValueError('clim file not found found: '+clim_file)
 
         # Information about the sigma coordinates:
         # Replace anything not passed in with default values
@@ -79,10 +66,14 @@ class PreProcessorIni:
         self.file_type, self.processes = kwargs.get('file_type', 'nc4c'), kwargs.get('processes', 8)
         # Other Options
         self._adjustments = None
+        self._ini_file_exist = False
         if self.verbose:
             print("Finished PreProcessorIni setup")
-        # Create ini file:
-        self.create_ini_file(year)
+        # Create ini file if it does not exist already:
+        if os.path.exists(self.fname_ini):
+            self._ini_file_exist = True
+        else:
+            self.create_ini_file(year)
 
     @property
     def options(self):
@@ -127,12 +118,12 @@ class PreProcessorIni:
         # Create initial file:
         print("create file: "+self.fname_ini)
         with netCDF4.Dataset(self.fname_ini, 'w') as nc:
+            nc.createDimension("xi_rho", nx)
+            nc.createDimension("eta_rho", ny)
             nc.createDimension("xi_u", nx-1)
             nc.createDimension("xi_v", nx)
-            nc.createDimension("xi_rho", nx)
-            nc.createDimension("eta_u", ny-1)
-            nc.createDimension("eta_v", ny)
-            nc.createDimension("eta_rho", ny)
+            nc.createDimension("eta_u", ny)
+            nc.createDimension("eta_v", ny-1)
             nc.createDimension("s_rho", nz)
             nc.createDimension("s_w", nz+1)
             nc.createDimension("time", 1)
@@ -179,6 +170,9 @@ class PreProcessorIni:
             nc.history = "ROMS"
 
     def make(self):
+        if self._ini_file_exist:
+            print("found file: "+self.fname_ini)
+            return
         if self.adjustments is None:
             print("Please set your adjustments first!")
             return
@@ -186,82 +180,38 @@ class PreProcessorIni:
             msg = "method 'create_ini_file' must be called before 'make'"
             raise ValueError(msg)
         nc_ini = netCDF4.Dataset(self.fname_ini, "a")
-        for var in self.vars_2d + self.vars_3d:
-            is_3d = (var in self.vars_3d)
+        for var in Global_settings.ini_vars_all:
+            is_3d = (var in Global_settings.ini_vars_3d)
             # Find data for this variable in clm files: it the variable is present
             # in a clim file, then it is assumed that the first time record contains
             # the initial data
             var_found = False
-            for fclm in self.clim_files:
-                nc = netCDF4.Dataset(fclm)
-                if var[0] in nc.variables:
-                    print(f"   add {var[0]}")
-                    var_found = True
-                    if is_3d:
-                        vobj = nc_ini.createVariable(var[0], "f8", ("time", "s_rho", "eta_rho", "xi_rho"))
+            nc = netCDF4.Dataset(self.clim_file)
+            if var[0] in nc.variables:
+                print(f"   add {var[0]}")
+                var_found = True
+                if is_3d:
+                    if var[0] == "u":
+                        vobj = nc_ini.createVariable(var[0], "f8", ("time", "s_rho", "eta_u", "xi_u"))
+                    elif var[0] == "v":
+                        vobj = nc_ini.createVariable(var[0], "f8", ("time", "s_rho", "eta_v", "xi_v"))
                     else:
-                        if var[0] == "ubar":
-                            vobj = nc_ini.createVariable(var[0], "f8", ("time", "eta_u", "xi_u"))
-                        elif var[0] == "vbar":
-                            vobj = nc_ini.createVariable(var[0], "f8", ("time", "eta_v", "xi_v"))
-                        else:
-                            vobj = nc_ini.createVariable(var[0], "f8", ("time", "eta_rho", "xi_rho"))
-                    v_clm = nc.variables[var[0]]
-                    vobj[0,...] = v_clm[0,...]
-                nc.close()
-                break
+                        vobj = nc_ini.createVariable(var[0], "f8", ("time", "s_rho", "eta_rho", "xi_rho"))
+                else:
+                    if var[0] == "ubar":
+                        vobj = nc_ini.createVariable(var[0], "f8", ("time", "eta_u", "xi_u"))
+                    elif var[0] == "vbar":
+                        vobj = nc_ini.createVariable(var[0], "f8", ("time", "eta_v", "xi_v"))
+                    else:
+                        vobj = nc_ini.createVariable(var[0], "f8", ("time", "eta_rho", "xi_rho"))
+                v_clm = nc.variables[var[0]]
+                # Use average of January and December:
+                vobj[0,...] = 0.5 * (v_clm[0,...]+v_clm[11,...])
+            nc.close()
             if not var_found:
                 msg = f"no clim data found for variable '{var[0]}"
                 raise ValueError(msg)
         nc_ini.close()
-        # # Loop over clim files and generate corresponding initial conditions:
-        # fcnt = 1
-        # for fclm in self.clim_files:
-        #     #print("fclm = "+fclm)
-        #     if not os.path.exists(fclm):
-        #         print("File not found and skipped: "+fclm)
-        #     # Get number of time records in fclm:
-        #     nc = netCDF4.Dataset(fclm,'r')
-        #     # Find name of time dimension:
-        #     if "time" in nc.dimensions:
-        #         tdim = "time"
-        #     elif "T" in nc.dimensions:
-        #         tdim = "T"
-        #     else:
-        #         msg = f"no time dimension found in file: {fclm}"
-        #         raise ValueError(msg)
-        #     nt = len(nc.dimensions[tdim])
-        #     nc.close()
-        #     # Determine output file name:
-        #     fdir, fname = os.path.split(fclm)
-        #     if 'clm' in fname:
-        #         outfile = fdir + '/' + fname.replace('clm','ini')
-        #     elif 'clim' in fname:
-        #         outfile = fdir + '/' + fname.replace('clim','ini')
-        #     else:
-        #         tmp = fname.split('_')
-        #         if len(tmp)>=3:
-        #             outfile = fdir + '/' + tmp[:-2] + '_ini_' + tmp[-2] + '_' + tmp[-1]
-        #         else:
-        #             outfile = fdir + '/' + 'ini_{:02}.nc'.format(fcnt)
-        #     fcnt += 1
-        #     # Execute cdo command for averaging over the first and last time record of the clim file:
-        #     print("Generate ini file: "+outfile)
-        #     self.cdo.timavg(input=(' -seltimestep,1,{} {}'.format(nt,fclm)), options=self.options, output=outfile)
-        #     self.add_1d_attrs(outfile)
-        #     # Set time variable to 0:
-        #     nc = netCDF4.Dataset(outfile,'a')
-        #     # Find name of time dimension:
-        #     if "time" in nc.dimensions:
-        #         tdim = "time"
-        #     elif "T" in nc.dimensions:
-        #         tdim = "T"
-        #     else:
-        #         msg = f"no time dimension found in file: {fclm}"
-        #         raise ValueError(msg)
-        #     vobj = nc.variables[tdim]
-        #     vobj[:] = 0.0
-        #     nc.close()
 
     # def add_1d_attrs(self, file_name):
     #     vertical = [
