@@ -28,12 +28,16 @@ sources_clm = [
     {
         'ROMS_setup': ROMSsetup,
         'variables': [
-            {'out': 'temp', 'in': 't_an', 'files': [],
+            {'out': 'temp', 'in': 't_an',
+             'files':
+             ['/net/sea/work/datasets/gridded/ocean/3d/observation/woa/2018/temperature/decav/0.25/woa18_decav_t_monthly_0m-5500m_landfilled.nc'],
              'files_monthly':
              ['/net/sea/work/datasets/gridded/ocean/3d/observation/woa/2018/temperature/decav/0.25/woa18_decav_t_monthly_0m-5500m_landfilled.nc'],
              'vertical': True
             },
-            {'out': 'salt', 'in': 's_an', 'files': [],
+            {'out': 'salt', 'in': 's_an',
+             'files':
+             ['/net/sea/work/datasets/gridded/ocean/3d/observation/woa/2018/salinity/decav/0.25/woa18_decav_s_monthly_0m-5500m_landfilled.nc'],
              'files_monthly':
              ['/net/sea/work/datasets/gridded/ocean/3d/observation/woa/2018/salinity/decav/0.25/woa18_decav_s_monthly_0m-5500m_landfilled.nc'],
              'vertical': True
@@ -84,47 +88,31 @@ sources_clm = [
     {
         'var_group': 'Bio_BEC_3d',
         'variables': [
-            # {'out': 'Alk_GLODAP',
-            #  'in': 'TALK',
-            #  'files': [Global_settings.UP_data_dir+'/gridded/ocean/3d/observation/glodap/v2/TAlk_landfill.nc'],
-            # },
-            # {'out': 'DIC_GLODAP',
-            #  'in': 'TCO2',
-            #  'files': [Global_settings.UP_data_dir+'/gridded/ocean/3d/observation/glodap/v2/DIC_landfill.nc'],
-            # },
             {'out': 'NO3',
              'in': 'n_an',
-             'files': [],
+             'files':
+               ['/net/sea/work/datasets/gridded/ocean/3d/observation/woa/2018/nitrate/all/1.00/woa18_all_n_monthly_landfilled_mmolperm3.nc'],
              'files_monthly':
-               ['/net/sea/work/datasets/gridded/ocean/3d/observation/woa/2018/nitrate/all/1.00/woa18_all_n_monthly_landfilled_mmolperm3.nc']
+               ['/net/sea/work/datasets/gridded/ocean/3d/observation/woa/2018/nitrate/all/1.00/woa18_all_n_monthly_landfilled_mmolperm3.nc'],
             },
             {'out': 'PO4',
              'in': 'p_an',
              'files':
-                 ['/net/sea/work/datasets/gridded/ocean/3d/observation/woa/2018/phosphate/all/1.00/woa18_all_p_annual_landfilled_mmolperm3.nc',
-                  '/net/sea/work/datasets/gridded/ocean/3d/observation/woa/2018/phosphate/all/1.00/woa18_all_p_seasonal_landfilled_mmolperm3.nc',
-                  '/net/sea/work/datasets/gridded/ocean/3d/observation/woa/2018/phosphate/all/1.00/woa18_all_p_monthly_landfilled_mmolperm3.nc',
-                 ],
+                ['/net/sea/work/datasets/gridded/ocean/3d/observation/woa/2018/phosphate/all/1.00/woa18_all_p_monthly_landfilled_mmolperm3.nc'],
              'files_monthly':
-               ['/net/sea/work/datasets/gridded/ocean/3d/observation/woa/2018/phosphate/all/1.00/woa18_all_p_monthly_landfilled_mmolperm3.nc']
+                ['/net/sea/work/datasets/gridded/ocean/3d/observation/woa/2018/phosphate/all/1.00/woa18_all_p_monthly_landfilled_mmolperm3.nc']
             },
             {'out': 'SiO3',
              'in': 'i_an',
              'files':
-                 ['/net/sea/work/datasets/gridded/ocean/3d/observation/woa/2018/silicate/all/1.00/woa18_all_i_annual_landfilled_mmolperm3.nc',
-                  '/net/sea/work/datasets/gridded/ocean/3d/observation/woa/2018/silicate/all/1.00/woa18_all_i_seasonal_landfilled_mmolperm3.nc',
-                  '/net/sea/work/datasets/gridded/ocean/3d/observation/woa/2018/silicate/all/1.00/woa18_all_i_monthly_landfilled_mmolperm3.nc',
-                 ],
+                ['/net/sea/work/datasets/gridded/ocean/3d/observation/woa/2018/silicate/all/1.00/woa18_all_i_monthly_landfilled_mmolperm3.nc'],
              'files_monthly':
                ['/net/sea/work/datasets/gridded/ocean/3d/observation/woa/2018/silicate/all/1.00/woa18_all_i_monthly_landfilled_mmolperm3.nc']
             },
             {'out': 'O2',
              'in': 'o_an',
              'files':
-                 ['/net/sea/work/datasets/gridded/ocean/3d/observation/woa/2018//oxygen/all/1.00/woa18_all_o_annual_landfilled_mmolperm3.nc',
-                  '/net/sea/work/datasets/gridded/ocean/3d/observation/woa/2018//oxygen/all/1.00/woa18_all_o_seasonal_landfilled_mmolperm3.nc',
-                  '/net/sea/work/datasets/gridded/ocean/3d/observation/woa/2018//oxygen/all/1.00/woa18_all_o_monthly_landfilled_mmolperm3.nc',
-                 ],
+               ['/net/sea/work/datasets/gridded/ocean/3d/observation/woa/2018//oxygen/all/1.00/woa18_all_o_monthly_landfilled_mmolperm3.nc'],
              'files_monthly':
                ['/net/sea/work/datasets/gridded/ocean/3d/observation/woa/2018//oxygen/all/1.00/woa18_all_o_monthly_landfilled_mmolperm3.nc']
             },
