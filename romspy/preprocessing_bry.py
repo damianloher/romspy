@@ -1,6 +1,7 @@
 import cdo
 import netCDF4
 import os
+import sys
 import numpy as np
 from itertools import count
 from romspy import Global_settings
@@ -18,8 +19,8 @@ License: GNU GPL2+
 
 
 class PreProcessorBry:
-    def __init__(self, clim_file: str, title: str, grd_file: str, 
-                 **kwargs):
+    def __init__(self, ROMSsetup: str, clim_file: str, grd_file: str, outdir: str, 
+                 sources: list, **kwargs):
         """
         Contains universal methods for generating lateral boundary conditions (bry files)
         from a clim file
@@ -54,8 +55,11 @@ class PreProcessorBry:
         self.clim_file = clim_file
         if not os.path.exists(clim_file):
             raise ValueError('clim file not found found: '+clim_file)
-        self.title = title
+        self.ROMS_setup = ROMSsetup
         self.grd_file = grd_file
+        self.outdir = outdir
+        self.sources = sources
+        self.dic_clm_year = kwargs.get('dic_clm_year',2000)
 
         # Information about the sigma coordinates:
         # Replace anything not passed in with default values
@@ -67,6 +71,15 @@ class PreProcessorBry:
         self.sc = sigma_stretch_sc(self.layers, True)
         self.cs = sigma_stretch_cs(self.theta_s, self.theta_b, self.sc, self.sigma_type)
 
+        # Get z_levels
+        print("compute z levels")
+        sys.stdout.flush()
+        with netCDF4.Dataset(grd_file, mode='r') as my_grid:
+            self.h = my_grid.variables['h'][:]
+        self.zeta = self.get_zeta(kwargs['zeta_source']) if 'zeta_source' in kwargs else np.zeros_like(self.h)
+        self.z_level_rho, self.z_level_u, self.z_level_v = get_z_levels(self.h, self.sc, self.cs, self.hc,
+                                                                        self.zeta)
+
         # CDO options
         self.file_type, self.processes = kwargs.get('file_type', 'nc4c'), kwargs.get('processes', 8)
         # Other Options
@@ -74,6 +87,8 @@ class PreProcessorBry:
         self.cycle_length = kwargs.get('cycle_length', 365.25)
         self.bry_time = kwargs.get('bry_time', [ 15+i*30 for i in range(12)])
         self.obc = kwargs.get('obc', [0, 0, 0, 0])
+        self.bry_first_yr = kwargs.get('bry_first_yr',1979)
+        self.bry_last_yr = kwargs.get('bry_last_yr',1980)
         # # List of variables: each entry is a list specifying variable name, type of horizontal grid,
         # # unit and dimensions
         # self.var_list = [ 
@@ -202,7 +217,7 @@ class PreProcessorBry:
         # Global attributes: those related to the vertical coordinates will be
         # added later (call to add_1d_attrs):
         self.add_1d_attrs(outfile)
-        nc.title = self.title
+        nc.title = self.ROMS_setup
         nc.grd_file = self.grd_file
         import datetime
         now = datetime.datetime.today()
@@ -265,6 +280,8 @@ class PreProcessorBry:
         nc_clm.close()
         nc.close()
         self.add_1d_attrs(outfile)
+        #for group, group_index in zip(self.sources, count()):
+        self.make_adjustments(outfile)
 
     def add_1d_attrs(self, file_name):
         vertical = [
@@ -286,29 +303,38 @@ class PreProcessorBry:
                 #my_file.setncattr(var['name'], str(var['long_name'] + " := " + str(var['data'])))
                 my_file.setncattr(var['name'], var['data'])
 
-    def make_adjustments(self, file: str, out_variables: set, group_index: int, group_files: str, all_vars: set):
-        if self.verbose:
-            print("Making adjustments to file contents as per adjustments.")
+    def make_adjustments(self, file: str):
         for adjustment in self.adjustments:
-            # If a variable in out_var_names is not preprovided or it doesn't produce variables
-            if len(adjustment['out_var_names'] - all_vars) > 0 or len(adjustment['out_var_names']) == 0:
-                # If the file has all the necessary inputs
-                if len(adjustment['in_var_names'] & out_variables) == len(adjustment['in_var_names']):
-                    # If the output isn't already pre-calculated and all the inputs are in the same file
-                    try:
-                        if self.verbose:
-                            print("Calling " + str(adjustment))
-                        adjustment['func'](file, group_files=group_files, group_index=group_index, options=self.options,
-                                           adjustments=self.adjustments, **vars(self))
-                    except TypeError as missingflag:
-                        print("A flag necessary to run an adjustment was missing, so the adjustment was skipped.")
-                        print("Culprit(s): " + str(missingflag))
-                        print("File: " + file)
-                        print("Please review the documentation on flags and the adjustments you have chosen.")
-                        print("If the number of culprit arguments seems extremely long,"
-                              " maybe you forgot to add **kwargs to your function?")
-                        print("If you still wish to perform the adjustment, then you may call the adjustment manually.")
-                elif len(adjustment['in_var_names'] & out_variables) >= 1:
-                    print("ERROR: The variables needed to calculate " + str(adjustment['out_var_names']) +
-                          " were not all present in the same file! Variables needed: " +
-                          str(adjustment['in_var_names']))
+            if self.verbose:
+                adj_name = str(adjustment['func'].__name__)
+                print("Calling adjustment: " + adj_name)
+                sys.stdout.flush()
+            adjustment['func'](file, options=self.options,
+                                adjustments=self.adjustments, **vars(self))
+
+    # def make_adjustments(self, file: str, out_variables: set, group_index: int, all_vars: set):
+    #     if self.verbose:
+    #         print("Making adjustments to file contents as per adjustments.")
+    #     for adjustment in self.adjustments:
+    #         # If a variable in out_var_names is not preprovided or it doesn't produce variables
+    #         if len(adjustment['out_var_names'] - all_vars) > 0 or len(adjustment['out_var_names']) == 0:
+    #             # If the file has all the necessary inputs
+    #             if len(adjustment['in_var_names'] & out_variables) == len(adjustment['in_var_names']):
+    #                 # If the output isn't already pre-calculated and all the inputs are in the same file
+    #                 try:
+    #                     if self.verbose:
+    #                         print("Calling " + str(adjustment))
+    #                     adjustment['func'](file, group_index=group_index, options=self.options,
+    #                                        adjustments=self.adjustments, **vars(self))
+    #                 except TypeError as missingflag:
+    #                     print("A flag necessary to run an adjustment was missing, so the adjustment was skipped.")
+    #                     print("Culprit(s): " + str(missingflag))
+    #                     print("File: " + file)
+    #                     print("Please review the documentation on flags and the adjustments you have chosen.")
+    #                     print("If the number of culprit arguments seems extremely long,"
+    #                           " maybe you forgot to add **kwargs to your function?")
+    #                     print("If you still wish to perform the adjustment, then you may call the adjustment manually.")
+    #             elif len(adjustment['in_var_names'] & out_variables) >= 1:
+    #                 print("ERROR: The variables needed to calculate " + str(adjustment['out_var_names']) +
+    #                       " were not all present in the same file! Variables needed: " +
+    #                       str(adjustment['in_var_names']))

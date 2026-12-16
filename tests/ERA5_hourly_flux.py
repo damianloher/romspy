@@ -235,9 +235,9 @@ sources = [
         'interpolation_method': 'bil',
         'time_resolution': '1h',   # '1d': daily forcing, '4h': 4h resolution
         'start_year_run': 1979,  # defines the start of all forcing time axes
-        'end_year_run': 2025,
-        'start_year': 1979,  # must be equal to start_year_run!
-        'end_year': 1979,
+        'end_year_run': 2025,  # last year of ROMS run
+        'start_year': 1979,  # frist year for which to create forcing files
+        'end_year': 1979,    # last year for which to create forcing files
         'use_cyclic_time_axes': False, # whether the time axes in the forcing are cyclic or not
         'extend_taxes_all_years': True,
         'auxiliary_folder': aux_folder,
@@ -246,7 +246,8 @@ sources = [
 ]
 
 if Global_settings.use_bulk_fluxes:
-    print("Create forcing for bulk formula setup")
+    msg = "Global_settings.use_bulk_fluxes is true, but must be set to false"
+    raise ValueError(msg)
 else:
     print("Create forcing for flux forcing setup")
 print("Output folder: "+outdir)

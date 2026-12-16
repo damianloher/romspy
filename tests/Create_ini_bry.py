@@ -21,7 +21,12 @@ ROMS_grid = "/net/sea/work/loher/ROMSOC/grd/pactcs30_grd.nc"
 outdir = '/net/sea/work/NO_IAC_BACKUPS_DIR/loher/ROMSpy_output/clim'
 # Year of initial conditions: ini file will be created at Jan 1 of that year
 ini_year = 1979
-
+# Year of DIC climataology:
+dic_clm_year = 1995
+# First and last year for which to create bry files. The DIC boundary values
+# will be changed based on Global_settings.CESM_DIC_ANN_MEANS:
+bry_first_yr = 1969
+bry_last_yr = 1979
 
 sources_clm = [
     # Temp, salt: note that there is a list of files for each variable
@@ -154,8 +159,10 @@ preproc_ini.adjustments = ini_adjustments
 preproc_ini.make()
 
 # Boundary files:
-preproc_bry = PreProcessorBry(clm_file, ROMSsetup, ROMS_grid,
+preproc_bry = PreProcessorBry(ROMSsetup, clm_file, ROMS_grid, outdir, sources_clm,
                               obc=[1,0,0,0], layers=64, hc=250.0, tcline=250.0,
-                              theta_s=10.0, theta_b=4.0, verbose=True)
+                              theta_s=10.0, theta_b=4.0, dic_clm_year=dic_clm_year,
+                              bry_first_yr=bry_first_yr, bry_last_yr=bry_last_yr,
+                              verbose=True)
 preproc_bry.adjustments = bry_adjustments
 preproc_bry.make()

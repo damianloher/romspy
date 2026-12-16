@@ -559,7 +559,6 @@ def era5_time_axes_adjustment(
     if not start_year or not end_year:
         raise ValueError("start_year and end_year must be specified")
 
-    start_year_taxes = src_cfg.get("start_year_taxes", start_year)
     start_year_run = src_cfg.get("start_year_run", start_year)
     end_year_run = src_cfg.get("end_year_run", end_year)
 
@@ -674,7 +673,7 @@ def era5_time_axes_adjustment(
                 vobj.units = f"days since {year}-01-01 00:00"
                 vobj.cycle_length = 366.0 if calendar.isleap(year) else 365.0
             else:
-                vobj.units = f"days since {start_year_taxes}-01-01 00:00"
+                vobj.units = f"days since {start_year_run}-01-01 00:00"
                 vobj.cycle_length = 0.0
 
             # Make sure times are correct:
@@ -697,7 +696,7 @@ def era5_time_axes_adjustment(
                 d1 = (
                     datetime.date(year, 1, 1)
                     if use_cyclic_time_axes
-                    else datetime.date(start_year_taxes, 1, 1)
+                    else datetime.date(start_year_run, 1, 1)
                 )
 
                 # First day of current month and year:
@@ -831,34 +830,40 @@ def era5_time_axes_adjustment(
                         if year == start_year_run:
                             vobj[0, :] = vobj[1, :]
                         elif extend_taxes_all_years:
+                            # Construct name of forcing file of previous year:
                             tmp1 = str(int(fname[-7:-3]) - 1)
                             tmp2 = list(fname)
                             tmp2[-7:-3] = tmp1
                             file_prev = "".join(tmp2)
-
-                            if verbose:
-                                print("     file of prev Dec: " + file_prev)
-                            with netCDF4.Dataset(file_prev, "a") as nc_prev:
-                                vobj_prev = nc_prev.variables[var]
-                                vobj_prev[-1, :] = vobj[1, :]
-                                vobj[0, :] = vobj_prev[-2, :]
-
+                            if os.path.exists(file_prev):
+                                if verbose:
+                                    print("     file of prev year: " + file_prev)
+                                with netCDF4.Dataset(file_prev, "a") as nc_prev:
+                                    vobj_prev = nc_prev.variables[var]
+                                    vobj_prev[-1, :] = vobj[1, :]
+                                    vobj[0, :] = vobj_prev[-2, :]
+                            else:
+                                # No file found for previous year: just
+                                # duplicate the first time record
+                                vobj[0, :] = vobj[1, :]
                     elif m == 11:
                         if year == end_year_run:
                             vobj[-1, :] = vobj[-2, :]
                         elif extend_taxes_all_years and year == end_year:
+                            # Construct name of forcing file of next year:
                             tmp1 = str(int(fname[-7:-3]) + 1)
                             tmp2 = list(fname)
                             tmp2[-7:-3] = tmp1
                             file_next = "".join(tmp2)
-
                             if os.path.exists(file_next):
                                 if verbose:
-                                    print("     file of next Jan: " + file_next)
+                                    print("     file of next year: " + file_next)
                                 with netCDF4.Dataset(file_next, "a") as nc_next:
                                     vobj_next = nc_next.variables[var]
                                     vobj[-1, :] = vobj_next[1, :]
                             else:
+                                # No file found for January of next year: we just
+                                # repeat the last time record
                                 vobj[-1, :] = vobj[-2, :]
 
         # Global attributes:
@@ -1182,7 +1187,6 @@ def Drakkar_correction_bulk(file: str, data_source_files: dict, cdo, options, ve
     drakkar_corr_folder = sources[group_index].get('auxiliary_folder',None)
     if not drakkar_corr_folder:
         drakkar_corr_folder = os.path.dirname(file)
-    #start_year = sources[group_index].get('start_year', None)
     # Check the time resolution of the forcing:
     tres = sources[group_index].get('time_resolution')
     sys.path.append(os.path.dirname(__file__))
@@ -1249,7 +1253,6 @@ def Drakkar_correction(file: str, data_source_files: dict, cdo, options, verbose
     drakkar_corr_folder = sources[group_index].get('auxiliary_folder',None)
     if not drakkar_corr_folder:
         drakkar_corr_folder = os.path.dirname(file)
-    #start_year = sources[group_index].get('start_year', None)
     # Check the time resolution of the forcing:
     tres = sources[group_index].get('time_resolution')
     sys.path.append(os.path.dirname(__file__))
@@ -1325,7 +1328,7 @@ def river_swflux_correction(file: str, data_source_files: dict, cdo, options, ve
         lsw_var_ROMS = ["swflux"]
     import os, sys
     sys.path.append(os.path.dirname(__file__)+"/../../c++/build")
-    import roms_forcing_utils
+    import romspy_utils
     import calendar
     import numpy as np
     import time
@@ -1333,7 +1336,7 @@ def river_swflux_correction(file: str, data_source_files: dict, cdo, options, ve
     # of the ROMS domain:
     roms_setup = sources[group_index]['ROMS_setup']
     river_input_file = Global_settings.Dai_river_runoff_dir + 'Dai2009_river_discharge_monthly_clim.nc'
-    roms_frc = roms_forcing_utils.ROMS_frc(roms_setup, grd_file, out_dir, True)
+    roms_frc = romspy_utils.frc.ROMS_frc(roms_setup, grd_file, out_dir, True)
     t1 = time.time()
     river_input_romsgrid = roms_frc.make_river_freshwater(river_input_file, out_dir, time_res, "gaussian")
     t2 = time.time()
@@ -1450,14 +1453,14 @@ def river_npload(file: str, data_source_files: dict, cdo, options, verbose, **kw
         river_NP_input_preproc.create_NPload_ncfiles(Global_settings.river_Ninput_csv,
                 Global_settings.river_Pinput_csv, river_NPinput_file)
     sys.path.append(os.path.dirname(__file__)+"/../../c++/build")
-    import roms_forcing_utils
+    import romspy_utils
     import calendar
     import numpy as np
     import time
     # Read in river data and distribute input of each river over a certain subregion
     # of the ROMS domain:
     roms_setup = sources[group_index]['ROMS_setup']
-    roms_frc = roms_forcing_utils.ROMS_frc(roms_setup, grd_file, outdir, True)
+    roms_frc = romspy_utils.frc.ROMS_frc(roms_setup, grd_file, outdir, True)
     t1 = time.time()
     _ = roms_frc.make_river_NPinput(river_NPinput_file, outdir, "gaussian",
         Global_settings.river_Ninput_csv, Global_settings.river_Pinput_csv,
@@ -1538,9 +1541,9 @@ def seaice_correction(file: str, data_source_files: dict, cdo, options, verbose,
             raise ValueError(msg)
         flist.append(fname)
     sys.path.append(os.path.dirname(__file__)+"/../../c++/build")
-    import roms_forcing_utils
+    import romspy_utils
     import time
-    roms_frc = roms_forcing_utils.ROMS_frc(roms_setup, grd_file, out_dir, True)
+    roms_frc = romspy_utils.frc.ROMS_frc(roms_setup, grd_file, out_dir, True)
     t1 = time.time()
     roms_frc.make_seaice_correction(flist, year, seaicefile, snowicefile, time_res, True)
     t2 = time.time()
@@ -1703,6 +1706,114 @@ def wstress_adjustment(file, cdo, options, verbose, **kwargs):
             new_u[t,:] = scale * u_contents2
             new_v[t,:] = scale * v_contents2
 
+def create_n2o(file, cdo, options, verbose, **kwargs):
+    import pandas as pd
+    import xarray as xr
+    import matplotlib.pyplot as plt
+    import urllib.request
+    sources = kwargs['sources']
+    group_index = kwargs['group_index']
+    group = sources[group_index]
+    year = kwargs["year"]
+    n2o_frc_yr2 = group['end_year']
+    if year != n2o_frc_yr2:
+        print("   skipped: N2O forcing file(s) will be created during the final frc year")
+        return
+    roms_setup = kwargs["ROMS_setup"]
+    roms_grdfile = kwargs['target_grid']
+    outdir = kwargs['outdir']
+    fn_txt = f"{outdir}/GML_global_N2O.txt"
+    fn_csv = f"{outdir}/GML_global_N2O.csv"
+    fn_plot = f"{outdir}/N2O_atm_forcing_timeseries.png"
+    WRITE_SPINUP = Global_settings.n2o_write_spinup_file
+    WRITE_HINDCAST = True
+    HINDCAST_YEARS = (1979, n2o_frc_yr2)
+    SPINUP_YEARS = (1959, 1978)
+
+    SEASON_WINDOW = ('1978-09', '1979-08') # 12 months whose seasonal cycle is repeated in the spinup
+    FIT_WINDOW = ('1978-01', '2023-12')    # quadratic fit of the global mean
+    TREND_ORIGIN = '1979-12'               # spinup trend term is A*s**2 + B*s, s = months since this date
+
+    f_n2o_spinup = outdir + f'/{roms_setup}_xN2O_forcing_{SPINUP_YEARS[0]}_{SPINUP_YEARS[1]}.nc'
+    f_n2o_hind = outdir + f'/{roms_setup}_xN2O_forcing_{HINDCAST_YEARS[0]}_{HINDCAST_YEARS[1]}.nc'
+    if WRITE_SPINUP and os.path.exists(f_n2o_spinup):
+        print(f"   found spinup file: "+f_n2o_spinup)
+        print(f"   spinup file will NOT be written")
+        WRITE_SPINUP = False
+    if WRITE_HINDCAST and os.path.exists(f_n2o_hind):
+        print(f"   found hindcast file: "+f_n2o_hind)
+        print(f"   hindcast file will NOT be written")
+        WRITE_HINDCAST = False
+    # Return in case no N2O file is to be written:
+    if not WRITE_HINDCAST and not WRITE_SPINUP:
+        print(f"   no N2O file to be written --> return")
+        return
+    print(f"   get N2o data from {Global_settings.N2O_URL}")
+    urllib.request.urlretrieve(Global_settings.N2O_URL, fn_txt)
+    #---- Read NOAA atmospheric N2O txt, save data as csv
+    df = pd.read_csv(fn_txt, comment='#', sep=r'\s+', na_values='nan', dtype={'GML_N2O_Programs': str})
+    df.index = pd.to_datetime(dict(year=df.GML_N2O_YYYY, month=df.GML_N2O_MM, day=1))
+    df.to_csv(fn_csv, sep=';', na_rep='nan', index=False)
+    nh = df.GML_NH_N2O
+    gl = df.GML_Global_N2O
+    print(f'   NOAA record: {df.index[0]:%Y-%m} - {df.index[-1]:%Y-%m}')
+    print(f'   last NH value {nh.last_valid_index():%Y-%m}')
+    print(f'   last Global value {gl.last_valid_index():%Y-%m}')
+
+    #---- Quadratic fit to atmospheric N2O
+    ts = pd.Timestamp
+    mi = lambda idx, origin: np.asarray((idx.year - origin.year) * 12 + idx.month - origin.month)   # months since o
+    gl_fit = gl[FIT_WINDOW[0]:FIT_WINDOW[1]].dropna()
+    A, B, _ = np.polyfit(mi(gl_fit.index, ts(FIT_WINDOW[0])), gl_fit.values, 2)
+    print(f'   quadratic fit: A={A:.4e}, B={B:.5f}')
+
+    #---- Monthly axes, including one extra month at each end
+    hind_m = pd.date_range(f'{HINDCAST_YEARS[0]-1}-12-01', f'{HINDCAST_YEARS[1]+1}-01-01', freq='MS')
+    spin_m = pd.date_range(f'{SPINUP_YEARS[0]-1}-12-01', f'{SPINUP_YEARS[1]+1}-01-01', freq='MS')
+
+    season = gl[SEASON_WINDOW[0]:SEASON_WINDOW[1]]
+    assert len(season) == 12 and season.notna().all()
+    s = mi(spin_m, ts(TREND_ORIGIN))
+    spin = pd.Series(season.set_axis(season.index.month).reindex(spin_m.month).to_numpy() + A * s**2 + B * s, index=spin_m)
+    hind = gl.reindex(hind_m)
+
+    #---- Plot timeseries to check the quadratic fit and extrapolation to spinup years
+    fig, ax = plt.subplots(1, 1, figsize=(10, 5))
+    for ser, kw in [(gl, dict(c='0.6', label='NOAA global')), 
+                    (nh, dict(c='k', lw=.8, label='NOAA NH')),
+                    (spin, dict(c='tab:red', label='spinup forcing')), 
+                    (hind, dict(c='tab:blue', ls='--', label='hindcast forcing'))]:
+        ax.plot(ser.index, ser.values, **kw)
+        ax.legend()
+    ax.set_ylabel(r'atmospheric N$_2$O [ppb]')
+    fig.tight_layout()
+    print("   save file: "+fn_plot)
+    fig.savefig(fn_plot, dpi=200)
+
+    #---- Write spinup and hindcast NetCDF
+    mask = xr.where(xr.open_dataset(roms_grdfile).mask_rho == 0, np.nan, 1.0).reset_coords(drop=True).load()
+
+    def write_nc(path, months, values, ref):
+        t = months + pd.Timedelta(days=15.5)                          # mid-month
+        t = t.where(months.month != 2, t - pd.Timedelta(days=1))      # February one day earlier
+        days = np.asarray((t - ts(ref)) / pd.Timedelta(days=1))
+        tc = xr.Variable('pn2o_time', days, dict(units=f'days since {ref} 00:00', long_name='N2O time',
+                                                 calendar='standard', axis='T'))
+        da = xr.DataArray(np.asarray(values), dims='pn2o_time', coords={'pn2o_time': tc}).chunk(pn2o_time=12)
+        out = (da * mask).rename('n2o_air')
+        out.attrs = dict(units='ppb', long_name='atmospheric N2O concentration')
+        out.to_dataset().to_netcdf(path, encoding={v: {'_FillValue': None} for v in ('n2o_air', 'pn2o_time')})
+
+    if WRITE_SPINUP and not os.path.exists(f_n2o_spinup):
+        ref = f'{SPINUP_YEARS[0]}-01-01'
+        print("   save file: "+f_n2o_spinup)
+        write_nc(f_n2o_spinup, spin_m, spin, ref)
+    if WRITE_HINDCAST and not os.path.exists(f_n2o_hind):
+        ref = f'{HINDCAST_YEARS[0]}-01-01'
+        print("   save file: "+f_n2o_hind)
+        write_nc(f_n2o_hind, hind_m, hind, ref)
+
+
 
 forcing_adjustments = [
     {
@@ -1783,6 +1894,9 @@ forcing_adjustments += [
     },
     {
         'out_var_names': set(), 'in_var_names': set(), 'func': add_data_source
+    },
+    {
+        'out_var_names': set(), 'in_var_names': set(), 'func': create_n2o
     },
     {
         'out_var_names': set(), 'in_var_names': set(), 'func': era5_time_axes_adjustment

@@ -64,8 +64,11 @@ clim_mon = {}
 clim_mon['pCO2_oc'] = {'data': pco2oc_mon_data, 'var': pco2oc_mon_var}
 clim_mon['PO4'] = {'data': po4_mon_data, 'var': po4_mon_var}
 clim_mon['SiO3'] = {'data': sio3_mon_data, 'var': sio3_mon_var}
+# Flag indicating whether a N2O spinup data file is to be stored:
+n2o_write_spinup_file = False
 
-use_bulk_fluxes = False
+# Flag which decides whether bulk or flux forcing is to be created:
+use_bulk_fluxes = True
 cdo_omp_nthreads = 32
 
 ini_vars_2d = [
@@ -144,3 +147,5 @@ CESM_DIC_ANN_LAST_YR = 2023
 # seasonal variations. The closest z-level of the OA file to the given
 # values will be chosen.
 max_depth_seas = 350  # m
+
+N2O_URL = "https://gml.noaa.gov/aftp/data/hats/n2o/combined/GML_global_N2O.txt"

@@ -49,8 +49,6 @@ else:
 
 era_lsm_var = "var172"
 era_lsm_limit = 0.1
-# Flag indicating bulk formula or flux forcing is to be created:
-use_bulk_fluxes = True
 
 # The following list of dictionaries contains the information about what data is to
 # be used for which variable.
@@ -240,8 +238,8 @@ sources = [
         'time_resolution': '1h',   # '1d': daily forcing, '4h': 4h resolution
         'start_year_run': 1979,  # defines the start of all forcing time axes
         'end_year_run': 2025,    # last year of ROMS run
-        'start_year': 1979,  # must be equal to start_year_run!
-        'end_year': 1979,    # last year for which to create forcing files
+        'start_year': 1981,  # frist year for which to create forcing files
+        'end_year': 1981,    # last year for which to create forcing files
         'use_cyclic_time_axes': False, # whether the time axes in the forcing are cyclic or not
         # Note: use_cyclic_time_axes has no effect on climatological forcings like dQdSST. It
         # applies only to high frequency (hourly, daily) forcing data.
@@ -254,10 +252,11 @@ sources = [
 if Global_settings.use_bulk_fluxes:
     print("Create forcing for bulk formula setup")
 else:
-    print("Create forcing for flux forcing setup")
+    msg = "Global_settings.use_bulk_fluxes if false, but must be set to true"
+    raise ValueError(msg)
 print("Output folder: "+outdir)
 # Forcing files:
-preproc_frc = PreProcessorFrc(ROMSsetup, outdir, ROMS_grid, sources, use_bulk_fluxes,
+preproc_frc = PreProcessorFrc(ROMSsetup, outdir, ROMS_grid, sources,
         layers=64, hc=250.0, tcline=250.0, theta_s=10.0, theta_b=4,
         seaice_file=seaice_file, snowice_file=snowice_file,
         fillmiss_after_hor=False, use_ROMS_grdfile=True,

@@ -70,8 +70,8 @@ class PreProcessorFrc:
         for gr in sources:
             if not 'start_year' in gr or not 'start_year_run' in gr:
                 continue
-            if gr['start_year'] != gr['start_year_run']:
-                msg = f"{gr['start_year']} and {gr['start_year_run']} must be equal"
+            if gr['start_year'] < gr['start_year_run']:
+                msg = f"start_year set to {gr['start_year']}, but must be >= {gr['start_year_run']}"
                 raise ValueError(msg)
 
         # Vertical interpolation information

@@ -93,7 +93,6 @@ class PreProcessorClm:
             kwargs.get('keep_weights', False), kwargs.get('keep_z_clim', False)
         )
         self._adjustments = None
-        self._adjustments_pre_regrid = None
         self.ROMS_setup = ROMSsetup
         self.outfile = f'{outdir}/{ROMSsetup}_clm.nc'
         self.use_ROMS_grdfile = kwargs.get('use_ROMS_grdfile', True)
