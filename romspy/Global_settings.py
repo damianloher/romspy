@@ -69,6 +69,10 @@ n2o_write_spinup_file = False
 
 # Flag which decides whether bulk or flux forcing is to be created:
 use_bulk_fluxes = True
+# Set the following flag to False in case you want to look at temporary
+# frc or clim files created by ROMSpy, e.g. for debugging:
+remove_temporary_clim_files = True
+remove_temporary_frc_files = True
 cdo_omp_nthreads = 32
 
 ini_vars_2d = [

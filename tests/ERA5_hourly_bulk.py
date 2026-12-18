@@ -12,6 +12,7 @@ sys.path.append('/workspace/code/romspy/romspy')
 
 from romspy import PreProcessorFrc
 from romspy import forcing_adjustments, forcing_adjustments_clim
+from romspy import forcing_adjustments_pco2
 from romspy import PreProcessorClm, clim_adjustments
 from romspy import PreProcessorIni, ini_adjustments
 from romspy import PreProcessorBry, bry_adjustments
@@ -185,17 +186,17 @@ sources = [
             {'out': 'nhy_flux',
                 'in': 'NHx_deposition',
                 'files': [Global_settings.UP_data_dir+'/gridded/atmosphere/2d/model/for_romstools/'\
-                    'ndep_ocn_1979-2006_gx1v6_c100612_clim_landfilled.nc'],
+                    'ndep_nhx_1979-2006_gx1v6_c100612_clim_landfilled.nc'],
                 'files_monthly': [Global_settings.UP_data_dir+'/gridded/atmosphere/2d/model/for_romstools/'\
-                    'ndep_ocn_1979-2006_gx1v6_c100612_clim_landfilled.nc'],
+                    'ndep_nhx_1979-2006_gx1v6_c100612_clim_landfilled.nc'],
             },
             # NOy:
             {'out': 'nox_flux',
                 'in': 'NOy_deposition',
                 'files': [Global_settings.UP_data_dir+'/gridded/atmosphere/2d/model/for_romstools/'\
-                    'ndep_ocn_1979-2006_gx1v6_c100612_clim_landfilled.nc'],
+                    'ndep_noy_1979-2006_gx1v6_c100612_clim_landfilled.nc'],
                 'files_monthly': [Global_settings.UP_data_dir+'/gridded/atmosphere/2d/model/for_romstools/'\
-                    'ndep_ocn_1979-2006_gx1v6_c100612_clim_landfilled.nc'],
+                    'ndep_noy_1979-2006_gx1v6_c100612_clim_landfilled.nc'],
             },
         ],
         'vertical': False,
@@ -214,6 +215,7 @@ sources = [
                     'for_romstools/atm_pco2_1979-2019_calculated_prepped_for_landfill_landfill.nc'],
             },
         ],
+        'start_year_pco2_data': 1979,
         'vertical': False,
         'interpolation_method': 'bil',
     },
@@ -245,7 +247,7 @@ sources = [
         # applies only to high frequency (hourly, daily) forcing data.
         'extend_taxes_all_years': True,
         'auxiliary_folder': aux_folder,
-        'swflux_year': 1979,
+        #'riv_NP_swflux_file': "/some/path/to/file",
     },
 ]
 
@@ -264,5 +266,6 @@ preproc_frc = PreProcessorFrc(ROMSsetup, outdir, ROMS_grid, sources,
         do_seaice_correction=False, verbose=1)
 preproc_frc.adjustments = forcing_adjustments
 preproc_frc.adjustments_clim = forcing_adjustments_clim
+preproc_frc.adjustments_pco2 = forcing_adjustments_pco2
 preproc_frc.obc = [1, 0, 0, 0] # open at [S, E, N, W]
 preproc_frc.make()

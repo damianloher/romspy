@@ -191,7 +191,7 @@ std::string ROMS_forcing::make_river_NPinput(std::string river_NPinput_file,
     // Latitudes and longitudes of river mouths (in degrees):
     float *Lon_dat = new float[nriv];
     float *Lat_dat = new float[nriv];
-    // Read N and P river load from Netcdf file:
+    // Read annual N and P river load from Netcdf file:
     float *Ndat = new float[nriv]; // kg/yr
     float *Pdat = new float[nriv]; // kg/yr
     v_in = nc_in.getVar("lon");
@@ -438,27 +438,35 @@ std::string ROMS_forcing::make_river_NPinput(std::string river_NPinput_file,
     // Inititalize Nload_spread and Pdat_spread:
     std::fill(Nload_spread.data(), Nload_spread.data()+Nload_spread.num_elements(), 0.0);
     std::fill(Pload_spread.data(), Pload_spread.data()+Pload_spread.num_elements(), 0.0);
-    // Read monthly river swflux to scale nutrients with seasonal cycle:
+    // Check if a swflux file was given:
+    bool swflux_present = (river_swflux_file.length()>0);
+    std::println("   swflux file given: {}", swflux_present);
     NcFile nc_swflux;
-    NcVar v_swflux;
-    std::println("   open swflux file: {}", river_swflux_file);
-    std::cout << std::flush;
-    nc_swflux.open(river_swflux_file, NcFile::read);
-    size_t nt_swflux = nc_swflux.getDim("swf_time").getSize();
-    std::println("   number of time records: {}", nt_swflux);
-    std::cout << std::flush;
-    if (nt_swflux != 12) {
-        auto msg = std::format(
-            "make_river_NPinput: incorrect number of time records found for swflux: {} instead of 12",
-            nt_swflux);
-        throw std::runtime_error(msg);
-    }
     array_3d river_swflux(boost::extents[12][ny][nx]);
-    v_swflux = nc_swflux.getVar("swflux");
-    v_swflux.getVar(river_swflux.data());
+    if (swflux_present) {
+        // Read monthly river swflux to scale nutrients with seasonal cycle:
+        NcVar v_swflux;
+        std::println("   open swflux file: {}", river_swflux_file);
+        std::cout << std::flush;
+        nc_swflux.open(river_swflux_file, NcFile::read);
+        size_t nt_swflux = nc_swflux.getDim("swf_time").getSize();
+        std::println("   number of swflux time records: {}", nt_swflux);
+        std::cout << std::flush;
+        if (nt_swflux != 12) {
+            auto msg = std::format(
+                "make_river_NPinput: incorrect number of time records found for swflux: {} instead of 12",
+                nt_swflux);
+            throw std::runtime_error(msg);
+        }
+        v_swflux = nc_swflux.getVar("swflux");
+        v_swflux.getVar(river_swflux.data());
+    } else {
+        std::println("   no swflux file given: river N and P input will be constant in time");
+    }
     // Loop for spreading Ndat_clim and Pdat_clim:
     int min_extraboxes = 6;
     double mean_flow, delta_flow, mdev, coeff;
+    // The following 2 variables will only be used if a swflux file was given:
     double riv_swflux_sum = 0.0;
     size_t riv_swflux_count = 0;
     std::println("   spreading river input");
@@ -527,38 +535,50 @@ std::string ROMS_forcing::make_river_NPinput(std::string river_NPinput_file,
                         idx = (jbox-jstart)*(iend-istart+1)+ibox-istart;
                         dist_weighted[idx] = dist_weighted[idx]/dist_total;
                     }
-                // Determine mean freshwater runoff:
-                riv_swflux_sum = 0.0;
-                riv_swflux_count = 0;
-                // Compute mean_flow = nanmean(river_swflux(i,j,:))
-                for (int m=0; m<12; ++m) {
-                    if (!std::isnan(river_swflux[m][j][i])) {
-                        riv_swflux_sum += river_swflux[m][j][i];
-                        riv_swflux_count++;
+                if (swflux_present) {
+                    // Determine mean freshwater runoff:
+                    riv_swflux_sum = 0.0;
+                    riv_swflux_count = 0;
+                    // Compute mean_flow = nanmean(river_swflux(i,j,:))
+                    for (int m=0; m<12; ++m) {
+                        if (!std::isnan(river_swflux[m][j][i])) {
+                            riv_swflux_sum += river_swflux[m][j][i];
+                            riv_swflux_count++;
+                        }
                     }
-                }
-                mean_flow = riv_swflux_sum / riv_swflux_count;
-                // Spread the weighted data across the box:
-                for (int m=0; m<12; ++m) {
-                    // Determine freshwater seasonal cycle:
-                    delta_flow = river_swflux[m][j][i] - mean_flow;
-                    mdev = delta_flow / mean_flow;
-                    if (std::isnan(mdev)) mdev = 0.0;
-                    coeff = 1 + mdev;
-                    for (int jbox=jstart; jbox<=jend; ++jbox)
-                        for (int ibox=istart; ibox<=iend; ++ibox)
-                            if (mask_rho[jbox*nx+ibox]==1) {
-                                idx = (jbox-jstart)*(iend-istart+1)+ibox-istart;
-                                Nload_spread[m][jbox][ibox] += N_load[j][i]*dist_weighted[idx]*coeff;
-                                Pload_spread[m][jbox][ibox] += P_load[j][i]*dist_weighted[idx]*coeff;
-                            }
+                    mean_flow = riv_swflux_sum / riv_swflux_count;
+                    // Spread the weighted data across the box:
+                    for (int m=0; m<12; ++m) {
+                        // Determine freshwater seasonal cycle:
+                        delta_flow = river_swflux[m][j][i] - mean_flow;
+                        mdev = delta_flow / mean_flow;
+                        if (std::isnan(mdev)) mdev = 0.0;
+                        coeff = 1 + mdev;
+                        for (int jbox=jstart; jbox<=jend; ++jbox)
+                            for (int ibox=istart; ibox<=iend; ++ibox)
+                                if (mask_rho[jbox*nx+ibox]==1) {
+                                    idx = (jbox-jstart)*(iend-istart+1)+ibox-istart;
+                                    Nload_spread[m][jbox][ibox] += N_load[j][i]*dist_weighted[idx]*coeff;
+                                    Pload_spread[m][jbox][ibox] += P_load[j][i]*dist_weighted[idx]*coeff;
+                                }
+                    }
+                } else {
+                    // No seansonal cycle is imposed on the river nutrient input:
+                    for (int m=0; m<12; ++m)
+                        for (int jbox=jstart; jbox<=jend; ++jbox)
+                            for (int ibox=istart; ibox<=iend; ++ibox)
+                                if (mask_rho[jbox*nx+ibox]==1) {
+                                    idx = (jbox-jstart)*(iend-istart+1)+ibox-istart;
+                                    Nload_spread[m][jbox][ibox] += N_load[j][i]*dist_weighted[idx];
+                                    Pload_spread[m][jbox][ibox] += P_load[j][i]*dist_weighted[idx];
+                                }
                 }
                 delete[] dist;
                 delete[] dist_weighted;
             }
         }
     }
-    nc_swflux.close();
+    if (swflux_present) nc_swflux.close();
     std::println("   spreading done");
     std::cout << std::flush;
 
@@ -605,7 +625,7 @@ std::string ROMS_forcing::make_river_NPinput(std::string river_NPinput_file,
     std::println("      mass from Pdat          = {} kg/yr", mass2);
     std::cout << std::flush;
 
-    // Convert units to what ROMS expects:
+    // Convert units to what ROMS expects (kg day-1 m-2):
     for (index m=0; m<nt_clim; ++m)
         for (index j=0; j<ny; ++j)
             for (index i=0; i<nx; ++i) {
@@ -647,6 +667,7 @@ std::string ROMS_forcing::make_river_NPinput(std::string river_NPinput_file,
     v_dip.putAtt("coordinates", NcType::nc_CHAR, strlen(attval), attval);
     attval = P_csv_file.c_str();
     v_dip.putAtt("data_source", NcType::nc_CHAR, strlen(attval), attval);
+    // Write data:
     v_din.putVar(&Nload_spread[0][0][0]);
     v_dip.putVar(&Pload_spread[0][0][0]);
 

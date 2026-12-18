@@ -291,6 +291,9 @@ class PreProcessorClm:
                     print("create clm file: "+clm_file)
                     print(f"    from files: {outfiles_monthly}")
                     self.cdo.merge(input=(' '.join(outfiles_monthly)), output=clm_file, options=self.options)
+                    if Global_settings.remove_temporary_clim_files:
+                        cmd = ["/usr/bin/rm","-f"] + outfiles_monthly
+                        subprocess.run(cmd, check=True)
                 clm_files.append(clm_file)
         # Merge clm files:
         clm_file_out = f"{self.outdir}/{self.ROMS_setup}_clm.nc"
@@ -304,9 +307,10 @@ class PreProcessorClm:
             #print(f"adjustements: out_variables = {out_variables}")
             print(f"\033[1;32m\nApply adjustements to file:\033[0m {clm_file_out}")
             self.make_adjustments(clm_file_out, out_variables, group_index, all_vars)
-            # Remove some temporary files:
-            cmd = f"/usr/bin/rm -f {self.outdir}/z_clm*"
-            subprocess.run(cmd, shell=True, check=True)
+            if Global_settings.remove_temporary_clim_files:
+                # Remove some temporary files:
+                cmd = f"/usr/bin/rm -f {self.outdir}/z_clm*"
+                subprocess.run(cmd, shell=True, check=True)
             self.add_1d_attrs(clm_file_out)
         else:
             print("found file: "+clm_file_out)

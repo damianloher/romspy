@@ -231,7 +231,7 @@ def __interpolate_nc(cdo, file: str, weight: list, target: str, variables: list,
         print(f"      time for horizontal regridding [s]: {time.time()-start_time:.1f}")
         outfiles.append(outfile)
         # Check if outfile contains missing values (it was found in surface chlorophyll
-        # that before the regridding, no missing values were presetn, but after the regridding
+        # that before the regridding, no missing values were present, but after the regridding
         # there were missing values):
         nc = netCDF4.Dataset(outfile)
         for var in vars_in_file[file]:
@@ -253,6 +253,9 @@ def __interpolate_nc(cdo, file: str, weight: list, target: str, variables: list,
                     break
         if nc.isopen():
             nc.close()
+        # Remove temporary file:
+        cmd = ["/usr/bin/rm",file_out]
+        subprocess.run(cmd, check=True)
 
     # Now deal with those variables which require a cdo expression rather than just one
     # single input variable:

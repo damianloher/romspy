@@ -185,17 +185,17 @@ sources = [
             {'out': 'nhy_flux',
                 'in': 'NHx_deposition',
                 'files': [Global_settings.UP_data_dir+'/gridded/atmosphere/2d/model/for_romstools/'\
-                    'ndep_ocn_1979-2006_gx1v6_c100612_clim_landfilled.nc'],
+                    'ndep_nhx_1979-2006_gx1v6_c100612_clim_landfilled.nc'],
                 'files_monthly': [Global_settings.UP_data_dir+'/gridded/atmosphere/2d/model/for_romstools/'\
-                    'ndep_ocn_1979-2006_gx1v6_c100612_clim_landfilled.nc'],
+                    'ndep_nhx_1979-2006_gx1v6_c100612_clim_landfilled.nc'],
             },
             # NOy:
             {'out': 'nox_flux',
                 'in': 'NOy_deposition',
                 'files': [Global_settings.UP_data_dir+'/gridded/atmosphere/2d/model/for_romstools/'\
-                    'ndep_ocn_1979-2006_gx1v6_c100612_clim_landfilled.nc'],
+                    'ndep_noy_1979-2006_gx1v6_c100612_clim_landfilled.nc'],
                 'files_monthly': [Global_settings.UP_data_dir+'/gridded/atmosphere/2d/model/for_romstools/'\
-                    'ndep_ocn_1979-2006_gx1v6_c100612_clim_landfilled.nc'],
+                    'ndep_noy_1979-2006_gx1v6_c100612_clim_landfilled.nc'],
             },
         ],
         'vertical': False,

@@ -516,9 +516,8 @@ def coads05_time_axes_adjustment(file: str, data_source_files: dict, cdo, option
         sys.stdout.flush()
 
 
-def era5_time_axes_adjustment(
-    file: str, data_source_files: dict, cdo, options, verbose, **kwargs
-):
+def era5_time_axes_adjustment(file: str, data_source_files: dict, cdo, options, 
+                              verbose, **kwargs):
     """
         Makes sure the time axes and variables in ERA5 based files are as expected by ROMS,
         and merges all the monthly forcing data of a year into one file.
@@ -545,7 +544,7 @@ def era5_time_axes_adjustment(
             print("   skipped: current month is not a December")
         return
 
-    # List of files for the whole year:
+    # List of monthly files for the whole year:
     flist = []
     for m in range(1,13):
         fname = f"{outdir}/{roms_setup}_{year}_m{m:02}.nc"
@@ -882,6 +881,10 @@ def era5_time_axes_adjustment(
         if verbose:
             print(f"wrote {fname}")
             sys.stdout.flush()
+        if Global_settings.remove_temporary_frc_files:
+            # Remove monthly frc files:
+            cmd = ["/usr/bin/rm"] + flist
+            subprocess.run(cmd, check=True)
 
     finally:
         # Close netcdf files:
@@ -1028,6 +1031,9 @@ def monthly_time_axes_adjustment(
         if verbose:
             print(f"wrote {fname}")
             sys.stdout.flush()
+        if Global_settings.remove_temporary_frc_files:
+            cmd = ["/usr/bin/rm",fname_old]
+            subprocess.run(cmd, check=True)
 
     finally:
         # Close netcdf files:
@@ -1131,6 +1137,90 @@ def rename_bulk_vars(file: str, data_source_files: dict, cdo, options, verbose, 
             print(f'   corrected Tair unit (K --> Celsius) in {file}')
     nc.close()
 
+def check_pco2_file(file: str, **kwargs):
+    if not 'pCO2' in file:
+        print("   filename does not contain 'pCO2' --> return")
+        return
+    out_dir = kwargs['outdir']
+    roms_setup = kwargs["ROMS_setup"]
+    f_final = f"{out_dir}/{roms_setup}_frc_pCO2.nc"
+    if os.path.exists(f_final):
+        print("   found file: "+f_final)
+        return
+    # List of pCO2 variable names which are recognized:
+    vnames = ['pCO2','pco2','atm_co2','atm_pco2','pco2_air']
+    # List of time dimension names which are recognized:
+    tnames = ['time','pco2_time','pCO2_time']
+    with netCDF4.Dataset(file,'r') as nc_in:
+        var_found = False
+        for var in vnames:
+            if var in nc_in.variables:
+                var_found = True
+                break
+        if not var_found:
+            msg = f'could not find atm. PCO2 variable in file: {file}'
+            raise ValueError(msg)
+        vobj_in = nc_in.variables[var]
+        tdim_found = False
+        for tdim in tnames:
+            if tdim in nc_in.dimensions:
+                tdim_found = True
+                break
+        if tdim_found:
+            nt = len(nc_in.dimensions[tdim])
+        nx = len(nc_in.dimensions["xi_rho"])
+        ny = len(nc_in.dimensions["eta_rho"])
+        if not tdim_found:
+            msg = f'could not find time dimension in file: {file}'
+            raise ValueError(msg)
+        # Create final pCO2 frc file: this file contains 2 more time records to
+        # cover the whole time period
+        with netCDF4.Dataset(f_final,'w') as nc:
+            nc.createDimension("pco2_time", nt+2)
+            nc.createDimension("eta_rho", ny)
+            nc.createDimension("xi_rho", nx)
+            vobj_time = nc.createVariable("pco2_time", 'f8', ("pco2_time",))
+            vobj = nc.createVariable("pco2_air", 'f4', ("pco2_time", "eta_rho", "xi_rho"))
+            vobj.long_name = "Atmospheric pCO2 pressure"
+            vobj.units = "muatm"
+            # Make sure time values and attributes are correct:
+            sources = kwargs['sources']
+            group_index = kwargs['group_index']
+            group = sources[group_index]
+            start_year_run = group["start_year_run"]
+            start_year_pco2_data = kwargs['start_year_pco2_data']
+            if start_year_run != start_year_run:
+                msg = f"start_year_run is {start_year_run}, but must be equal to start_year_pco2_data ({start_year_pco2_data})"
+                raise ValueError(msg)
+            vobj_time.units = f"days since {start_year_pco2_data}-01-01 00:00"
+            vobj_time.calendar = "standard"
+            tinc = np.cumsum(np.diff([-15.5, 15.5, 45, 74.5, 105, 135.5, 166, 196.5, 227.5, 258, 288.5, 319, 349.5]))
+            tinc_leap = 366.0/365.0 * tinc
+            vobj_time[0] = -15.5
+            i1 = 1
+            i2 = i1+11
+            yr = start_year_pco2_data
+            while i2 <= nt+1:
+                if calendar.isleap(yr):
+                    vobj_time[i1:i2+1] = vobj_time[i1-1] + tinc_leap
+                else:
+                    vobj_time[i1:i2+1] = vobj_time[i1-1] + tinc
+                yr += 1
+                i1 = i2+1
+                i2 = i1+11
+                # import pdb
+                # pdb.set_trace()
+            vobj_time[-1] = vobj_time[-2] + 30.5
+            # Write pCO2 data:
+            vobj[0,:] = vobj_in[0,:]
+            for t in range(1,nt+1):
+                vobj[t,:] = vobj_in[t-1,:]
+            vobj[nt+1,:] = vobj_in[-1,:]
+            # Write global attributes:
+            nc.type = "ROMS forcing file"
+    # Remove original input file:
+    cmd = ["/usr/bin/rm",file]
+    subprocess.run(cmd, check=True)
 
 def fill_missing(file: str, data_source_files: dict, cdo, options, verbose, **kwargs):
     """
@@ -1408,7 +1498,7 @@ def river_npload(file: str, data_source_files: dict, cdo, options, verbose, **kw
     sources = kwargs['sources']
     group_index = kwargs['group_index']
     group = sources[group_index]
-    swflux_year = group['swflux_year']
+    swflux_file = group.get('riv_NP_swflux_file',"")
     #data_source = sources[group_index]['data_source']
     grd_file = kwargs.get('target_grid', None)
     outdir = kwargs["outdir"]
@@ -1417,36 +1507,43 @@ def river_npload(file: str, data_source_files: dict, cdo, options, verbose, **kw
     import river_NP_input_preproc
     # Path to Netcdf file containing the data of the 2 csv files:
     river_NPinput_file = f"{outdir}/river_NPload_from_csv.nc"
-    swflux_monthly_file = f"{outdir}/swflux_monthly_{swflux_year}.nc"
-    if not os.path.exists(swflux_monthly_file):
-        # Compute monthly means of swflux from transient forcing file:
-        roms_setup = sources[group_index]['ROMS_setup'].lower()
-        infile = f"{outdir}/{roms_setup}_frc_{swflux_year}.nc"
-        if not os.path.exists(infile):
-            print("   skipped: no data found for creating monthly swflux file")
-            return
-        print("   create monthly swflux file")
-        swflux_tmp = f"{outdir}/swflux_tmp.nc"
-        cmd = [Global_settings.cdo,"selvar,swflux",infile,swflux_tmp]
-        subprocess.run(cmd, check=True)
-        cmd = [Global_settings.cdo,"monmean",swflux_tmp,swflux_monthly_file]
-        subprocess.run(cmd, check=True)
-        subprocess.run(["/usr/bin/rm",swflux_tmp], check=True)
-        nc = netCDF4.Dataset(swflux_monthly_file)
-        nt_swflux = len(nc.dimensions["swf_time"])
-        nc.close()
-        if nt_swflux == 14:
-            # We (hopefully) have additional time records at the beginning
-            # and the end, which do not belong to swflux_year, so we remove
-            # them:
-            cmd = [Global_settings.ncks,"-d","swf_time,1,12",swflux_monthly_file,
-                   swflux_tmp]
+    if len(swflux_file) == 0:
+        # No seasonal cycle will be imposed on the river nutrient
+        # input:
+        print("   no swflux file provided --> no swflux data will be used for "\
+            "seasonal cycle of river N and P input")
+        swflux_monthly_file = ""
+    else:
+        swflux_monthly_file = f"{outdir}/swflux_monthly_{swflux_year}.nc"
+        if not os.path.exists(swflux_monthly_file):
+            # Compute monthly means of swflux from transient forcing file:
+            roms_setup = sources[group_index]['ROMS_setup'].lower()
+            infile = river_NPinput_file
+            if not os.path.exists(infile):
+                print("   skipped: no data found for creating monthly swflux file")
+                return
+            print("   create monthly swflux file")
+            swflux_tmp = f"{outdir}/swflux_tmp.nc"
+            cmd = [Global_settings.cdo,"selvar,swflux",infile,swflux_tmp]
             subprocess.run(cmd, check=True)
-            cmd = ["/usr/bin/mv",swflux_tmp,swflux_monthly_file]
+            cmd = [Global_settings.cdo,"monmean",swflux_tmp,swflux_monthly_file]
             subprocess.run(cmd, check=True)
-        elif nt_swflux != 12:
-            msg = f"found {nt_swflux} time records in file {swflux_monthly_file}"
-            raise ValueError(msg)
+            subprocess.run(["/usr/bin/rm",swflux_tmp], check=True)
+            nc = netCDF4.Dataset(swflux_monthly_file)
+            nt_swflux = len(nc.dimensions["swf_time"])
+            nc.close()
+            if nt_swflux == 14:
+                # We (hopefully) have additional time records at the beginning
+                # and the end, which do not belong to swflux_year, so we remove
+                # them:
+                cmd = [Global_settings.ncks,"-d","swf_time,1,12",swflux_monthly_file,
+                    swflux_tmp]
+                subprocess.run(cmd, check=True)
+                cmd = ["/usr/bin/mv",swflux_tmp,swflux_monthly_file]
+                subprocess.run(cmd, check=True)
+            elif nt_swflux != 12:
+                msg = f"found {nt_swflux} time records in file {swflux_monthly_file}"
+                raise ValueError(msg)
     if os.path.exists(river_NPinput_file):
         print(f"   found file: {river_NPinput_file}")
     else:
@@ -1921,5 +2018,12 @@ forcing_adjustments_clim = [
     {
         'out_var_names': set(), 'in_var_names': set(), 
         'func': monthly_time_axes_adjustment
+    },
+]
+
+# Adjustments to be done on atm. pCO2 forcing files only:
+forcing_adjustments_pco2 = [
+    {
+        'out_var_names': set(), 'in_var_names': set(), 'func': check_pco2_file
     },
 ]
